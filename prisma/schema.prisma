@@ -1,0 +1,178 @@
+// Teacher Allocation & Timetabling -- TDD 6.2
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Auth ----------
+
+enum Role {
+  ADMIN
+  VIEWER
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String?
+  passwordHash String
+  role         Role     @default(ADMIN)
+  createdAt    DateTime @default(now())
+}
+
+// ---------- Configuration ----------
+
+model GridConfig {
+  id            String   @id @default("singleton")
+  teachingDays  Int      @default(5) // Monday..Friday
+  periodsPerDay Int      @default(8)
+  periodLabels  Json // ["P1","P2","Break",...]
+  updatedAt     DateTime @updatedAt
+}
+
+// ---------- Master data ----------
+
+model Subject {
+  id           String           @id @default(cuid())
+  name         String           @unique
+  code         String           @unique
+  colorHex     String           @default("#64748b")
+  core         Boolean          @default(false) // soft constraint S5
+  teachers     TeacherSubject[]
+  requirements Requirement[]
+  assignments  Assignment[]
+}
+
+model Teacher {
+  id                String           @id @default(cuid())
+  name              String
+  email             String           @unique
+  maxPeriodsPerWeek Int              @default(30)
+  active            Boolean          @default(true)
+  subjects          TeacherSubject[]
+  unavailability    Unavailability[]
+  assignments       Assignment[]
+  absences          Absence[]
+  substitutions     Substitution[]   @relation("SubstituteTeacher")
+
+  @@index([active])
+}
+
+model TeacherSubject {
+  teacherId String
+  subjectId String
+  teacher   Teacher @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  subject   Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@id([teacherId, subjectId])
+}
+
+model ClassGroup {
+  id           String        @id @default(cuid())
+  name         String        @unique // "Grade 7-A"
+  gradeLevel   Int
+  requirements Requirement[]
+  assignments  Assignment[]
+
+  @@index([gradeLevel])
+}
+
+model Requirement {
+  id             String     @id @default(cuid())
+  classGroupId   String
+  subjectId      String
+  periodsPerWeek Int
+  classGroup     ClassGroup @relation(fields: [classGroupId], references: [id], onDelete: Cascade)
+  subject        Subject    @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+
+  @@unique([classGroupId, subjectId])
+}
+
+model Unavailability {
+  id        String  @id @default(cuid())
+  teacherId String
+  day       Int // 1..teachingDays
+  period    Int // 1..periodsPerDay
+  reason    String?
+  teacher   Teacher @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+
+  @@unique([teacherId, day, period])
+  @@index([teacherId])
+}
+
+// ---------- Timetable ----------
+
+enum VersionState {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+model TimetableVersion {
+  id          String       @id @default(cuid())
+  state       VersionState @default(DRAFT)
+  label       String?
+  createdAt   DateTime     @default(now())
+  publishedAt DateTime?
+  assignments Assignment[]
+
+  @@index([state])
+}
+
+model Assignment {
+  id           String  @id @default(cuid())
+  versionId    String
+  classGroupId String
+  subjectId    String
+  teacherId    String
+  day          Int
+  period       Int
+  locked       Boolean @default(false)
+
+  version       TimetableVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  classGroup    ClassGroup       @relation(fields: [classGroupId], references: [id], onDelete: Cascade)
+  subject       Subject          @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  teacher       Teacher          @relation(fields: [teacherId], references: [id], onDelete: Restrict)
+  substitutions Substitution[]
+
+  // NFR-6: the two hard constraints that matter most, enforced by the database
+  @@unique([versionId, classGroupId, day, period], name: "one_subject_per_class_slot")
+  @@unique([versionId, teacherId, day, period], name: "teacher_not_double_booked")
+  @@index([versionId, teacherId])
+  @@index([versionId, classGroupId])
+}
+
+// ---------- Absence & cover ----------
+
+model Absence {
+  id            String         @id @default(cuid())
+  teacherId     String
+  date          DateTime       @db.Date
+  allDay        Boolean        @default(true)
+  periods       Int[] // empty when allDay
+  reason        String?
+  teacher       Teacher        @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  substitutions Substitution[]
+
+  @@unique([teacherId, date])
+  @@index([date])
+}
+
+model Substitution {
+  id                  String   @id @default(cuid())
+  absenceId           String
+  assignmentId        String
+  substituteTeacherId String
+  date                DateTime @db.Date
+
+  absence    Absence    @relation(fields: [absenceId], references: [id], onDelete: Cascade)
+  assignment Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  substitute Teacher    @relation("SubstituteTeacher", fields: [substituteTeacherId], references: [id], onDelete: Restrict)
+
+  @@unique([assignmentId, date])
+  @@index([substituteTeacherId, date])
+}

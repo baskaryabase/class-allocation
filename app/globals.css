@@ -1,0 +1,91 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-canvas: #f8fafc;
+  --color-surface: #ffffff;
+  --color-ink: #0f172a;
+  --color-muted: #64748b;
+  --color-line: #e2e8f0;
+  --color-brand: #2563eb;
+  --color-danger: #dc2626;
+  --color-warn: #b45309;
+  --color-okay: #047857;
+}
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Focus is load-bearing for the keyboard grid (NFR-7) -- never remove it. */
+:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
+}
+
+/* FR-29 -- print-optimised class and teacher views. */
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 12mm;
+  }
+
+  body {
+    background: #fff;
+  }
+
+  [data-print='hide'] {
+    display: none !important;
+  }
+
+  [data-print='grid'] {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    box-shadow: none !important;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    page-break-inside: avoid;
+  }
+
+  th,
+  td {
+    border: 1px solid #94a3b8 !important;
+    padding: 4pt !important;
+    font-size: 9pt !important;
+    color: #000 !important;
+    background: #fff !important;
+  }
+
+  .print-title {
+    display: block !important;
+    margin-bottom: 8pt;
+    font-size: 14pt;
+    font-weight: 600;
+  }
+}
+
+.print-title {
+  display: none;
+}

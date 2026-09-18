@@ -1,0 +1,91 @@
+import { z } from 'zod';
+
+/** TDD 5.1 -- one Zod schema shared by client forms and Server Action input. */
+
+const id = z.string().min(1);
+const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a 6-digit hex colour, e.g. #2563eb');
+
+export const SubjectInput = z.object({
+  id: id.optional(),
+  name: z.string().trim().min(1, 'Name is required').max(80),
+  code: z.string().trim().min(1, 'Code is required').max(12).toUpperCase(),
+  colorHex: hex.default('#64748b'),
+  core: z.boolean().default(false),
+});
+
+export const TeacherInput = z.object({
+  id: id.optional(),
+  name: z.string().trim().min(1, 'Name is required').max(120),
+  email: z.string().trim().email('A valid email is required').toLowerCase(),
+  maxPeriodsPerWeek: z.coerce.number().int().min(1, 'At least one period').max(80),
+  active: z.boolean().default(true),
+  subjectIds: z.array(id).default([]),
+});
+
+export const ClassGroupInput = z.object({
+  id: id.optional(),
+  name: z.string().trim().min(1, 'Name is required').max(60),
+  gradeLevel: z.coerce.number().int().min(1).max(13),
+});
+
+export const RequirementInput = z.object({
+  classGroupId: id,
+  subjectId: id,
+  periodsPerWeek: z.coerce.number().int().min(0, 'Cannot be negative').max(40),
+});
+
+export const GridConfigInput = z.object({
+  teachingDays: z.coerce.number().int().min(1).max(7),
+  periodsPerDay: z.coerce.number().int().min(1).max(14),
+  periodLabels: z.array(z.string().trim().max(16)).default([]),
+});
+
+export const SlotInput = z.object({
+  day: z.coerce.number().int().min(1).max(7),
+  period: z.coerce.number().int().min(1).max(14),
+});
+
+export const SetUnavailabilityInput = z.object({
+  teacherId: id,
+  slots: z.array(SlotInput).max(98),
+});
+
+export const GenerateDraftInput = z.object({ fromVersionId: id.optional() });
+
+export const MoveAssignmentInput = z.object({
+  assignmentId: id,
+  day: z.coerce.number().int().min(1).max(7),
+  period: z.coerce.number().int().min(1).max(14),
+});
+
+export const ReassignTeacherInput = z.object({ assignmentId: id, teacherId: id });
+export const DeleteAssignmentInput = z.object({ assignmentId: id });
+export const SetAssignmentLockInput = z.object({ assignmentId: id, locked: z.boolean() });
+export const VersionInput = z.object({ versionId: id });
+
+const isoDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a YYYY-MM-DD date')
+  .refine((s) => !Number.isNaN(Date.parse(`${s}T00:00:00.000Z`)), 'Not a real date');
+
+export const AbsenceInput = z.object({
+  teacherId: id,
+  date: isoDate,
+  allDay: z.boolean().default(true),
+  periods: z.array(z.coerce.number().int().min(1).max(14)).default([]),
+  reason: z.string().trim().max(200).optional(),
+});
+
+export const SubstituteCandidatesInput = z.object({ absenceId: id, assignmentId: id });
+export const AssignSubstituteInput = z.object({ absenceId: id, assignmentId: id, teacherId: id });
+export const ExportCsvInput = z.object({
+  versionId: id,
+  view: z.enum(['class', 'teacher']).default('class'),
+});
+
+export type SubjectInputType = z.infer<typeof SubjectInput>;
+export type TeacherInputType = z.infer<typeof TeacherInput>;
+export type ClassGroupInputType = z.infer<typeof ClassGroupInput>;
+export type RequirementInputType = z.infer<typeof RequirementInput>;
+export type GridConfigInputType = z.infer<typeof GridConfigInput>;
+export type AbsenceInputType = z.infer<typeof AbsenceInput>;

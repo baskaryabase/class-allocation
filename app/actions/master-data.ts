@@ -1,0 +1,238 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import { z } from 'zod';
+import { prisma } from '@/lib/db/client';
+import { action, DomainError } from '@/lib/actions/result';
+import {
+  ClassGroupInput,
+  GridConfigInput,
+  RequirementInput,
+  SetUnavailabilityInput,
+  SubjectInput,
+  TeacherInput,
+} from '@/lib/validation';
+import { SINGLETON, getGridConfig } from '@/lib/db/repositories';
+
+const IdOnly = z.object({ id: z.string().min(1) });
+
+// ---------- Subjects (FR-1) ----------
+
+export const createSubject = action('createSubject', SubjectInput, async (input) => {
+  const subject = await prisma.subject.create({
+    data: { name: input.name, code: input.code, colorHex: input.colorHex, core: input.core },
+  });
+  revalidatePath('/');
+  return subject;
+});
+
+export const updateSubject = action(
+  'updateSubject',
+  SubjectInput.extend({ id: z.string().min(1) }),
+  async (input) => {
+    const subject = await prisma.subject.update({
+      where: { id: input.id },
+      data: { name: input.name, code: input.code, colorHex: input.colorHex, core: input.core },
+    });
+    revalidatePath('/');
+    return subject;
+  },
+);
+
+export const deleteSubject = action('deleteSubject', IdOnly, async ({ id }) => {
+  const requirements = await prisma.requirement.count({ where: { subjectId: id } });
+  if (requirements > 0) {
+    throw new DomainError(
+      'IN_USE',
+      'This subject is used by a curriculum requirement. Remove those requirements first.',
+    );
+  }
+  await prisma.subject.delete({ where: { id } });
+  revalidatePath('/');
+  return { id };
+});
+
+// ---------- Teachers (FR-2) ----------
+
+export const createTeacher = action('createTeacher', TeacherInput, async (input) => {
+  const teacher = await prisma.teacher.create({
+    data: {
+      name: input.name,
+      email: input.email,
+      maxPeriodsPerWeek: input.maxPeriodsPerWeek,
+      active: input.active,
+      subjects: { create: input.subjectIds.map((subjectId) => ({ subjectId })) },
+    },
+    include: { subjects: true },
+  });
+  revalidatePath('/');
+  return teacher;
+});
+
+export const updateTeacher = action(
+  'updateTeacher',
+  TeacherInput.extend({ id: z.string().min(1) }),
+  async (input) => {
+    // Qualification changes can invalidate a published assignment, so the
+    // caller is warned rather than blocked: the validator will surface the
+    // resulting UNQUALIFIED violation and publication is already gated.
+    const teacher = await prisma.$transaction(async (tx) => {
+      await tx.teacherSubject.deleteMany({ where: { teacherId: input.id } });
+      return tx.teacher.update({
+        where: { id: input.id },
+        data: {
+          name: input.name,
+          email: input.email,
+          maxPeriodsPerWeek: input.maxPeriodsPerWeek,
+          active: input.active,
+          subjects: { create: input.subjectIds.map((subjectId) => ({ subjectId })) },
+        },
+        include: { subjects: true },
+      });
+    });
+    revalidatePath('/');
+    return teacher;
+  },
+);
+
+/** The UI offers deactivation instead of deletion (TDD 6.3). */
+export const deactivateTeacher = action('deactivateTeacher', IdOnly, async ({ id }) => {
+  const teacher = await prisma.teacher.update({
+    where: { id },
+    data: { active: false },
+    include: { subjects: true },
+  });
+  revalidatePath('/');
+  return teacher;
+});
+
+// ---------- Class groups (FR-3) ----------
+
+export const createClassGroup = action('createClassGroup', ClassGroupInput, async (input) => {
+  const classGroup = await prisma.classGroup.create({
+    data: { name: input.name, gradeLevel: input.gradeLevel },
+  });
+  revalidatePath('/');
+  return classGroup;
+});
+
+export const updateClassGroup = action(
+  'updateClassGroup',
+  ClassGroupInput.extend({ id: z.string().min(1) }),
+  async (input) => {
+    const classGroup = await prisma.classGroup.update({
+      where: { id: input.id },
+      data: { name: input.name, gradeLevel: input.gradeLevel },
+    });
+    revalidatePath('/');
+    return classGroup;
+  },
+);
+
+export const deleteClassGroup = action('deleteClassGroup', IdOnly, async ({ id }) => {
+  await prisma.classGroup.delete({ where: { id } });
+  revalidatePath('/');
+  return { id };
+});
+
+// ---------- Requirements (FR-4) ----------
+
+export const upsertRequirement = action('upsertRequirement', RequirementInput, async (input) => {
+  // periodsPerWeek 0 means "no requirement" -- the matrix cell is cleared.
+  if (input.periodsPerWeek === 0) {
+    await prisma.requirement.deleteMany({
+      where: { classGroupId: input.classGroupId, subjectId: input.subjectId },
+    });
+    revalidatePath('/');
+    return null;
+  }
+
+  const config = await getGridConfig();
+  const capacity = config.teachingDays * config.periodsPerDay;
+  const others = await prisma.requirement.findMany({
+    where: { classGroupId: input.classGroupId, NOT: { subjectId: input.subjectId } },
+  });
+  const total = others.reduce((n, r) => n + r.periodsPerWeek, 0) + input.periodsPerWeek;
+  if (total > capacity) {
+    // Over-subscription is caught at data-entry time, not at generation
+    // (TDD 13, risk 3).
+    throw new DomainError(
+      'OVERSUBSCRIBED',
+      `That would require ${total} periods a week for this class, but the grid only has ${capacity}.`,
+      { periodsPerWeek: [`Maximum ${capacity - (total - input.periodsPerWeek)} for this subject`] },
+    );
+  }
+
+  const requirement = await prisma.requirement.upsert({
+    where: { classGroupId_subjectId: { classGroupId: input.classGroupId, subjectId: input.subjectId } },
+    create: input,
+    update: { periodsPerWeek: input.periodsPerWeek },
+  });
+  revalidatePath('/');
+  return requirement;
+});
+
+export const deleteRequirement = action('deleteRequirement', IdOnly, async ({ id }) => {
+  await prisma.requirement.delete({ where: { id } });
+  revalidatePath('/');
+  return { id };
+});
+
+// ---------- Unavailability (FR-6) ----------
+
+export const setUnavailability = action('setUnavailability', SetUnavailabilityInput, async (input) => {
+  const config = await getGridConfig();
+  const outOfBounds = input.slots.find(
+    (s) => s.day > config.teachingDays || s.period > config.periodsPerDay,
+  );
+  if (outOfBounds) {
+    throw new DomainError(
+      'OUT_OF_BOUNDS',
+      `Day ${outOfBounds.day} period ${outOfBounds.period} is outside the configured grid.`,
+    );
+  }
+
+  const rows = await prisma.$transaction(async (tx) => {
+    await tx.unavailability.deleteMany({ where: { teacherId: input.teacherId } });
+    if (input.slots.length === 0) return [];
+    await tx.unavailability.createMany({
+      data: input.slots.map((s) => ({ teacherId: input.teacherId, day: s.day, period: s.period })),
+    });
+    return tx.unavailability.findMany({ where: { teacherId: input.teacherId } });
+  });
+  revalidatePath('/');
+  return rows;
+});
+
+// ---------- Grid configuration (FR-5) ----------
+
+export const updateGridConfig = action('updateGridConfig', GridConfigInput, async (input) => {
+  // Shrinking the grid would orphan assignments outside it, which the
+  // validator would then report as OUT_OF_BOUNDS on a published timetable.
+  // Refuse instead, and say exactly what is in the way.
+  const stranded = await prisma.assignment.count({
+    where: {
+      version: { state: { in: ['DRAFT', 'PUBLISHED'] } },
+      OR: [{ day: { gt: input.teachingDays } }, { period: { gt: input.periodsPerDay } }],
+    },
+  });
+  if (stranded > 0) {
+    throw new DomainError(
+      'WOULD_STRAND_ASSIGNMENTS',
+      `${stranded} assignment${stranded === 1 ? '' : 's'} sit outside a ${input.teachingDays} x ${input.periodsPerDay} grid. Move or delete them first.`,
+    );
+  }
+
+  const labels =
+    input.periodLabels.length === input.periodsPerDay
+      ? input.periodLabels
+      : Array.from({ length: input.periodsPerDay }, (_, i) => input.periodLabels[i] ?? `P${i + 1}`);
+
+  const config = await prisma.gridConfig.upsert({
+    where: { id: SINGLETON },
+    create: { id: SINGLETON, ...input, periodLabels: labels },
+    update: { teachingDays: input.teachingDays, periodsPerDay: input.periodsPerDay, periodLabels: labels },
+  });
+  revalidatePath('/');
+  return config;
+});

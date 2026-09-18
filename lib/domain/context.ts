@@ -1,0 +1,95 @@
+import {
+  type ClassGroupView,
+  type DomainContext,
+  type GridShape,
+  type SubjectView,
+  type TeacherView,
+  type Slot,
+  slotKey,
+} from './types';
+
+export type BuildContextInput = {
+  grid: GridShape;
+  teachers: TeacherView[];
+  subjects: SubjectView[];
+  classGroups: ClassGroupView[];
+  unavailability: Array<{ teacherId: string; day: number; period: number }>;
+};
+
+/**
+ * Builds the precomputed lookup structures the solver and validator rely on
+ * (TDD 7.4: eligibility lookups must be O(1)).
+ *
+ * Insertion order is the caller's order; nothing in the domain iterates a map
+ * and depends on its order for output (NFR-3) -- ordering is always explicit.
+ */
+export function buildContext(input: BuildContextInput): DomainContext {
+  const teachers = new Map<string, TeacherView>();
+  const qualifiedBySubject = new Map<string, Set<string>>();
+
+  for (const s of input.subjects) qualifiedBySubject.set(s.id, new Set());
+
+  for (const t of input.teachers) {
+    teachers.set(t.id, t);
+    if (!t.active) continue;
+    for (const subjectId of t.subjectIds) {
+      let set = qualifiedBySubject.get(subjectId);
+      if (!set) {
+        set = new Set();
+        qualifiedBySubject.set(subjectId, set);
+      }
+      set.add(t.id);
+    }
+  }
+
+  const unavailableByTeacher = new Map<string, Set<string>>();
+  for (const u of input.unavailability) {
+    let set = unavailableByTeacher.get(u.teacherId);
+    if (!set) {
+      set = new Set();
+      unavailableByTeacher.set(u.teacherId, set);
+    }
+    set.add(slotKey(u));
+  }
+
+  return {
+    grid: input.grid,
+    teachers,
+    subjects: new Map(input.subjects.map((s) => [s.id, s])),
+    classGroups: new Map(input.classGroups.map((c) => [c.id, c])),
+    qualifiedBySubject,
+    unavailableByTeacher,
+  };
+}
+
+/** All slots of the grid, in deterministic (day, period) order. */
+export function allSlots(grid: GridShape): Slot[] {
+  const out: Slot[] = [];
+  for (let day = 1; day <= grid.teachingDays; day++) {
+    for (let period = 1; period <= grid.periodsPerDay; period++) {
+      out.push({ day, period });
+    }
+  }
+  return out;
+}
+
+export const slotCount = (grid: GridShape): number => grid.teachingDays * grid.periodsPerDay;
+
+export function inBounds(grid: GridShape, slot: Slot): boolean {
+  return (
+    Number.isInteger(slot.day) &&
+    Number.isInteger(slot.period) &&
+    slot.day >= 1 &&
+    slot.day <= grid.teachingDays &&
+    slot.period >= 1 &&
+    slot.period <= grid.periodsPerDay
+  );
+}
+
+export function isQualified(ctx: DomainContext, teacherId: string, subjectId: string): boolean {
+  return ctx.qualifiedBySubject.get(subjectId)?.has(teacherId) ?? false;
+}
+
+export function isUnavailable(ctx: DomainContext, teacherId: string, slot: Slot): boolean {
+  return ctx.unavailableByTeacher.get(teacherId)?.has(slotKey(slot)) ?? false;
+}

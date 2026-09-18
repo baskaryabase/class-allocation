@@ -1,0 +1,120 @@
+import { unstable_noStore as noStore } from 'next/cache';
+import { auth } from '@/lib/auth';
+import { redirect } from 'next/navigation';
+import { prisma } from '@/lib/db/client';
+import {
+  dayIndexFor,
+  getDraftVersion,
+  getPublishedVersion,
+  getGridConfig,
+  isoDate,
+  listRequirements,
+  listSubstitutions,
+  loadDomainContext,
+  toAbsenceView,
+  toAssignmentView,
+  toClassGroupView,
+  toSubjectView,
+  toTeacherView,
+} from '@/lib/db/repositories';
+import { validateTimetable } from '@/lib/domain/validate';
+import { allocate } from '@/lib/domain/allocate';
+import { solverLimits, solverWeights } from '@/lib/config';
+import { AppShell } from '@/components/shell/AppShell';
+import type { AppData } from '@/lib/view';
+
+/**
+ * TDD 9.1 -- one route. The whole product is a single Server Component that
+ * loads everything the three tabs need, so cross-panel feedback (edit a
+ * teacher's maximum, see the violation appear on the grid) needs no round trip
+ * beyond the action that caused it.
+ */
+export default async function Page({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string; class?: string; teacher?: string; view?: string; date?: string }>;
+}) {
+  noStore();
+  const session = await auth();
+  if (!session?.user) redirect('/login');
+
+  const params = await searchParams;
+  const date = params.date ?? isoDate(new Date());
+
+  const [config, ctx, requirements, teachers, subjects, classGroups, unavailability, published, draft] =
+    await Promise.all([
+      getGridConfig(),
+      loadDomainContext(),
+      listRequirements(),
+      prisma.teacher.findMany({ include: { subjects: true }, orderBy: { name: 'asc' } }),
+      prisma.subject.findMany({ orderBy: { name: 'asc' } }),
+      prisma.classGroup.findMany({ orderBy: [{ gradeLevel: 'asc' }, { name: 'asc' }] }),
+      prisma.unavailability.findMany(),
+      getPublishedVersion(),
+      getDraftVersion(),
+    ]);
+
+  const [absences, substitutions] = await Promise.all([
+    prisma.absence.findMany({
+      where: { date: new Date(`${date}T00:00:00.000Z`) },
+      include: { teacher: true },
+      orderBy: { teacherId: 'asc' },
+    }),
+    listSubstitutions(date),
+  ]);
+
+  // The grid under review is the draft when one exists, otherwise the
+  // published timetable. Violations always describe what is on screen.
+  const activeAssignments = (draft ?? published)?.assignments.map(toAssignmentView) ?? [];
+  const violations = validateTimetable(activeAssignments, ctx, requirements);
+
+  // FR-9 -- unplaced requirements are recomputed for the grid on screen, so
+  // the panel stays truthful after manual deletions, not only after Generate.
+  const unplaced =
+    activeAssignments.length > 0 || requirements.length > 0
+      ? allocate({
+          ctx,
+          requirements,
+          locked: activeAssignments.map((a) => ({ ...a, locked: true })),
+          weights: solverWeights(),
+          limits: solverLimits(),
+        }).unplaced
+      : [];
+
+  const data: AppData = {
+    grid: {
+      teachingDays: config.teachingDays,
+      periodsPerDay: config.periodsPerDay,
+      periodLabels: Array.isArray(config.periodLabels)
+        ? (config.periodLabels as string[])
+        : Array.from({ length: config.periodsPerDay }, (_, i) => `P${i + 1}`),
+    },
+    teachers: teachers.map(toTeacherView),
+    subjects: subjects.map(toSubjectView),
+    classGroups: classGroups.map(toClassGroupView),
+    requirements,
+    unavailability: unavailability.map((u) => ({ teacherId: u.teacherId, day: u.day, period: u.period })),
+    published: published
+      ? {
+          versionId: published.id,
+          publishedAt: published.publishedAt?.toISOString() ?? null,
+          assignments: published.assignments.map(toAssignmentView),
+        }
+      : null,
+    draft: draft
+      ? {
+          versionId: draft.id,
+          createdAt: draft.createdAt.toISOString(),
+          assignments: draft.assignments.map(toAssignmentView),
+        }
+      : null,
+    violations,
+    unplaced,
+    date,
+    dayForDate: dayIndexFor(date),
+    absences: absences.map((a) => ({ ...toAbsenceView(a), teacherName: a.teacher.name, reason: a.reason })),
+    substitutions,
+  };
+
+  return <AppShell data={data} params={params} userEmail={session.user.email ?? ''} />;
+}

@@ -1,0 +1,39 @@
+import { expect, type Page } from '@playwright/test';
+
+export const ADMIN_EMAIL = process.env.ADMIN_EMAIL ?? 'admin@school.test';
+export const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? 'allocate';
+
+export async function signIn(page: Page) {
+  await page.goto('/login');
+  await page.getByLabel('Email').fill(ADMIN_EMAIL);
+  await page.getByLabel('Password').fill(ADMIN_PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('navigation', { name: 'Sections' })).toBeVisible();
+}
+
+export async function openTab(page: Page, name: 'Setup' | 'Timetable' | 'Substitutes') {
+  const button = page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name });
+  await button.click();
+  // Tab state lives in the URL, so the switch is a router.replace: wait for it
+  // to land before interacting, or the next locator races the old tab.
+  await expect(button).toHaveAttribute('aria-current', 'page');
+}
+
+/**
+ * Generates a draft and waits for its assignments to reach the client.
+ *
+ * Regeneration replaces every assignment id, so waiting only for the Publish
+ * button is not enough when a draft already existed -- the button is already
+ * on screen, and any id read before the swap lands is stale. The grid
+ * publishes its version id for exactly this.
+ */
+export async function generateDraft(page: Page) {
+  const grid = page.locator('[data-version-id]');
+  const previous = (await grid.count()) > 0 ? await grid.getAttribute('data-version-id') : null;
+
+  await page.getByRole('button', { name: /Generate draft|Regenerate draft/ }).click();
+  await expect(page.getByRole('button', { name: 'Publish draft' })).toBeVisible({ timeout: 30_000 });
+  await expect
+    .poll(async () => grid.getAttribute('data-version-id'), { timeout: 30_000 })
+    .not.toBe(previous);
+}
