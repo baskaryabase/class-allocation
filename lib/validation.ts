@@ -20,6 +20,8 @@ export const TeacherInput = z.object({
   maxPeriodsPerWeek: z.coerce.number().int().min(1, 'At least one period').max(80),
   active: z.boolean().default(true),
   subjectIds: z.array(id).default([]),
+  /** H7. Empty means no restriction -- the teacher can take any class group. */
+  classGroupIds: z.array(id).default([]),
 });
 
 export const ClassGroupInput = z.object({

@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { buildContext, allSlots, inBounds, isQualified, isUnavailable, slotCount } from '@/lib/domain/context';
+import {
+  allSlots,
+  buildContext,
+  canTeachClass,
+  eligibleFor,
+  inBounds,
+  isQualified,
+  isUnavailable,
+  slotCount,
+} from '@/lib/domain/context';
 import { compareCandidates, consecutiveRunLength, score, type ScoreState } from '@/lib/domain/score';
 import { DEFAULT_WEIGHTS, dayName, slotKey } from '@/lib/domain/types';
 import { classGroup, subject, teacher } from '../fixtures';
@@ -62,6 +71,41 @@ describe('context helpers', () => {
       unavailability: [],
     });
     expect([...c.qualifiedBySubject.get('ghost')!]).toEqual(['t']);
+  });
+
+  it('answers H7 class eligibility, treating an empty list as unrestricted', () => {
+    const c = buildContext({
+      grid: { teachingDays: 1, periodsPerDay: 1 },
+      teachers: [
+        teacher('open', ['math']),
+        teacher('junior', ['math'], { classGroupIds: ['c6'] }),
+        teacher('gone', ['math'], { active: false }),
+      ],
+      subjects: [subject('math')],
+      classGroups: [classGroup('c6', 6), classGroup('c9', 9)],
+      unavailability: [],
+    });
+
+    expect(canTeachClass(c, 'open', 'c9')).toBe(true); // no restriction
+    expect(canTeachClass(c, 'junior', 'c6')).toBe(true);
+    expect(canTeachClass(c, 'junior', 'c9')).toBe(false);
+    expect(canTeachClass(c, 'unknown-teacher', 'c9')).toBe(true); // nothing recorded
+
+    // eligibleFor intersects qualification, activity and the allow-list.
+    expect(eligibleFor(c, 'math', 'c6')).toEqual(['junior', 'open']);
+    expect(eligibleFor(c, 'math', 'c9')).toEqual(['open']);
+    expect(eligibleFor(c, 'unknown-subject', 'c6')).toEqual([]);
+  });
+
+  it('records no restriction for a teacher with an empty class list', () => {
+    const c = buildContext({
+      grid: { teachingDays: 1, periodsPerDay: 1 },
+      teachers: [teacher('open', ['math'])],
+      subjects: [subject('math')],
+      classGroups: [classGroup('c6', 6)],
+      unavailability: [],
+    });
+    expect(c.classesByTeacher.size).toBe(0);
   });
 
   it('names days', () => {

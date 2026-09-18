@@ -221,3 +221,45 @@ describe('messages for dangling references', () => {
     expect(summary[0]).toMatchObject({ assigned: 0, max: 0, utilisation: 0 });
   });
 });
+
+describe('H7 — teacher class-group restriction', () => {
+  const restricted = () =>
+    buildContext({
+      grid: { teachingDays: 2, periodsPerDay: 3 },
+      teachers: [
+        teacher('t1', ['math'], { name: 'Ada', classGroupIds: ['c1'] }),
+        teacher('t3', ['math', 'eng'], { name: 'Cleo' }), // unrestricted
+      ],
+      subjects: [subject('math'), subject('eng')],
+      classGroups: [classGroup('c1'), classGroup('c2')],
+      unavailability: [],
+    });
+
+  it('flags a teacher assigned to a class group outside their list', () => {
+    const vs = validateTimetable([a({ classGroupId: 'c2' })], restricted());
+    const v = vs.find((x) => x.code === 'NOT_ASSIGNED_TO_CLASS')!;
+    expect(v.severity).toBe('ERROR');
+    expect(v.message).toBe('Ada is not assigned to teach C2.');
+    expect(v.classGroupId).toBe('c2');
+    expect(hasHardViolation(vs)).toBe(true);
+  });
+
+  it('accepts a teacher inside their list, and any class for an unrestricted teacher', () => {
+    const vs = validateTimetable(
+      [a({ classGroupId: 'c1' }), a({ id: 'a2', classGroupId: 'c2', teacherId: 't3', period: 2 })],
+      restricted(),
+    );
+    expect(vs.filter((v) => v.severity === 'ERROR')).toEqual([]);
+  });
+
+  it('excludes out-of-scope slots from a drag and explains why in the teacher list', () => {
+    const ctx = restricted();
+    const grid = [a({ classGroupId: 'c2', teacherId: 't3' })];
+    const eligible = eligibleTeachers(grid[0]!, grid, ctx);
+
+    const ada = eligible.find((e) => e.name === 'Ada')!;
+    expect(ada.legal).toBe(false);
+    expect(ada.reason).toContain('not assigned to teach C2');
+    expect(eligible.find((e) => e.name === 'Cleo')!.legal).toBe(true);
+  });
+});

@@ -70,6 +70,23 @@ export function validateTimetable(
     }
   }
 
+  // --- H7: the assigned teacher takes this class group ---------------------
+  for (const a of grid) {
+    const allowed = ctx.classesByTeacher.get(a.teacherId);
+    if (!allowed || allowed.size === 0) continue; // unrestricted
+    if (!allowed.has(a.classGroupId)) {
+      violations.push({
+        code: 'NOT_ASSIGNED_TO_CLASS',
+        severity: 'ERROR',
+        message: `${teacherName(ctx, a.teacherId)} is not assigned to teach ${className(ctx, a.classGroupId)}.`,
+        assignmentIds: [a.id],
+        teacherId: a.teacherId,
+        classGroupId: a.classGroupId,
+        slot: { day: a.day, period: a.period },
+      });
+    }
+  }
+
   // --- H2: no unavailability at that slot ----------------------------------
   for (const a of grid) {
     const blocked = ctx.unavailableByTeacher.get(a.teacherId);

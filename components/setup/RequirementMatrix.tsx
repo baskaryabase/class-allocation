@@ -6,6 +6,8 @@ import { upsertRequirement } from '@/app/actions/master-data';
 import { useAction } from '@/components/shell/useAction';
 import { Badge, Card, EmptyState } from '@/components/ui/primitives';
 import { cn } from '@/lib/cn';
+import { rebuildContext } from '@/lib/view';
+import { eligibleFor } from '@/lib/domain/context';
 
 /**
  * FR-4 -- class groups as rows, subjects as columns, periods-per-week in each
@@ -27,6 +29,18 @@ export function RequirementMatrix({ data }: { data: AppData }) {
 
   const columnTotal = (subjectId: string) =>
     data.classGroups.reduce((n, c) => n + (byCell.get(`${c.id}|${subjectId}`) ?? 0), 0);
+
+  const ctx = React.useMemo(() => rebuildContext(data), [data]);
+
+  /**
+   * H7 -- who could actually take this class for this subject. A requirement
+   * whose cell has nobody is unplaceable, and saying so here is far cheaper
+   * than discovering it in the unplaced panel after generating.
+   */
+  const eligible = React.useCallback(
+    (classGroupId: string, subjectId: string) => eligibleFor(ctx, subjectId, classGroupId),
+    [ctx],
+  );
 
   /** Periods a subject's qualified teachers can collectively deliver. */
   const subjectCapacity = (subjectId: string) =>
@@ -50,7 +64,7 @@ export function RequirementMatrix({ data }: { data: AppData }) {
   return (
     <Card
       title="Curriculum requirements"
-      description={`Periods per week. Each class has ${capacity} periods available; a red total means the class is over-subscribed and generation will leave periods unplaced.`}
+      description={`Periods per week. Each class has ${capacity} periods available; a red total means the class is over-subscribed, and a red cell means no active teacher is both qualified for that subject and assigned to that class.`}
     >
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-sm">
@@ -82,6 +96,7 @@ export function RequirementMatrix({ data }: { data: AppData }) {
                   </th>
                   {data.subjects.map((s) => {
                     const value = byCell.get(`${c.id}|${s.id}`) ?? 0;
+                    const unstaffed = value > 0 && eligible(c.id, s.id).length === 0;
                     return (
                       <td key={s.id} className="px-1 py-1 text-center">
                         <input
@@ -89,10 +104,18 @@ export function RequirementMatrix({ data }: { data: AppData }) {
                           min={0}
                           max={capacity}
                           defaultValue={value}
-                          aria-label={`${c.name}, ${s.name}, periods per week`}
+                          aria-label={`${c.name}, ${s.name}, periods per week${
+                            unstaffed ? ' — no eligible teacher' : ''
+                          }`}
+                          title={
+                            unstaffed
+                              ? `No active teacher is both qualified for ${s.name} and assigned to ${c.name}.`
+                              : undefined
+                          }
                           className={cn(
                             'h-8 w-14 rounded border border-[var(--color-line)] text-center text-sm',
                             value === 0 && 'text-slate-300',
+                            unstaffed && 'border-[var(--color-danger)] bg-red-50 text-[var(--color-danger)]',
                           )}
                           onBlur={(e) => {
                             const next = Number(e.currentTarget.value);

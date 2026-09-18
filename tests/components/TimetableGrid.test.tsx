@@ -14,8 +14,8 @@ const assignments: AssignmentView[] = [
 const data: AppData = {
   grid: { teachingDays: 2, periodsPerDay: 2, periodLabels: ['P1', 'P2'] },
   teachers: [
-    { id: 't1', name: 'Ada', email: 'a@s.test', maxPeriodsPerWeek: 10, active: true, subjectIds: ['math'] },
-    { id: 't2', name: 'Ben', email: 'b@s.test', maxPeriodsPerWeek: 10, active: true, subjectIds: ['eng'] },
+    { id: 't1', name: 'Ada', email: 'a@s.test', maxPeriodsPerWeek: 10, active: true, subjectIds: ['math'], classGroupIds: [] },
+    { id: 't2', name: 'Ben', email: 'b@s.test', maxPeriodsPerWeek: 10, active: true, subjectIds: ['eng'], classGroupIds: [] },
   ],
   subjects: [
     { id: 'math', name: 'Mathematics', code: 'MATH', colorHex: '#2563eb', core: true },

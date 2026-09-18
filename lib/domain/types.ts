@@ -17,6 +17,14 @@ export type TeacherView = {
   maxPeriodsPerWeek: number;
   active: boolean;
   subjectIds: string[];
+  /**
+   * H7 -- the class groups this teacher may be assigned to.
+   *
+   * An empty list means no restriction: the teacher can take any class group.
+   * The restriction is the exception worth recording, exactly as with
+   * unavailability, so a teacher who takes anyone stores nothing.
+   */
+  classGroupIds: string[];
 };
 
 export type SubjectView = {
@@ -62,6 +70,11 @@ export type DomainContext = {
   qualifiedBySubject: Map<string, Set<string>>;
   /** teacherId -> "day:period" */
   unavailableByTeacher: Map<string, Set<string>>;
+  /**
+   * teacherId -> classGroupIds the teacher is restricted to. A teacher absent
+   * from this map, or mapped to an empty set, is unrestricted (H7).
+   */
+  classesByTeacher: Map<string, Set<string>>;
 };
 
 export type SoftWeights = {
@@ -95,6 +108,7 @@ export type AllocationInput = {
 
 export type UnplacedReason =
   | { code: 'NO_QUALIFIED_TEACHER'; subjectId: string }
+  | { code: 'NO_TEACHER_FOR_CLASS'; subjectId: string; classGroupId: string }
   | { code: 'ALL_QUALIFIED_UNAVAILABLE'; subjectId: string; teacherIds: string[] }
   | { code: 'ALL_QUALIFIED_AT_CAPACITY'; teacherIds: string[] }
   | { code: 'NO_FREE_SLOT_FOR_CLASS'; classGroupId: string }
@@ -123,6 +137,7 @@ export type AllocationResult = {
 
 export type ViolationCode =
   | 'UNQUALIFIED'
+  | 'NOT_ASSIGNED_TO_CLASS'
   | 'UNAVAILABLE'
   | 'TEACHER_DOUBLE_BOOKED'
   | 'CLASS_DOUBLE_BOOKED'
@@ -145,6 +160,8 @@ export type RankedSubstitute = {
   teacherId: string;
   teacherName: string;
   qualified: boolean;
+  /** Whether the class group is within this teacher's H7 restriction. */
+  assignedToClass: boolean;
   score: number;
   loadThatDay: number;
   weeklyLoad: number;

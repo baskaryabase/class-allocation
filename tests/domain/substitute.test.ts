@@ -200,3 +200,62 @@ describe('messages and fallbacks', () => {
     expect(inPeriod3).not.toContain('mathy');
   });
 });
+
+describe('H7 in substitute ranking', () => {
+  /** Cover is better than no cover: the restriction ranks, it does not filter. */
+  const ctxWithRestriction = () =>
+    buildContext({
+      grid: { teachingDays: 5, periodsPerDay: 4 },
+      teachers: [
+        teacher('absent', ['math'], { name: 'Absent Ann' }),
+        teacher('inScope', ['math'], { name: 'In Scope', classGroupIds: ['c1'] }),
+        teacher('outOfScope', ['math'], { name: 'Out Of Scope', classGroupIds: ['c2'] }),
+      ],
+      subjects: [subject('math')],
+      classGroups: [classGroup('c1'), classGroup('c2')],
+      unavailability: [],
+    });
+
+  const g: AssignmentView[] = [
+    { id: 'm1', classGroupId: 'c1', subjectId: 'math', teacherId: 'absent', day: 1, period: 2, locked: false },
+  ];
+
+  it('offers an out-of-scope teacher, ranked below and flagged', () => {
+    const ranked = rankSubstitutes(g[0]!, {
+      absence: { ...absence, teacherId: 'absent' },
+      day: 1,
+      grid: g,
+      existingSubstitutions: [],
+      otherAbsences: [],
+      ctx: ctxWithRestriction(),
+    });
+
+    expect(ranked.map((r) => r.teacherId)).toEqual(['inScope', 'outOfScope']);
+    expect(ranked[0]!.assignedToClass).toBe(true);
+    expect(ranked[1]!.assignedToClass).toBe(false);
+    expect(ranked[1]!.reasons.join(' ')).toContain('Not normally assigned to C1');
+  });
+
+  it('ranks a qualified but out-of-scope teacher above an unqualified in-scope one', () => {
+    const ctx = buildContext({
+      grid: { teachingDays: 5, periodsPerDay: 4 },
+      teachers: [
+        teacher('absent', ['math'], { name: 'Absent Ann' }),
+        teacher('outOfScope', ['math'], { name: 'Out Of Scope', classGroupIds: ['c2'] }),
+        teacher('inScopeUnqualified', ['art'], { name: 'In Scope Unqualified', classGroupIds: ['c1'] }),
+      ],
+      subjects: [subject('math'), subject('art')],
+      classGroups: [classGroup('c1'), classGroup('c2')],
+      unavailability: [],
+    });
+    const ranked = rankSubstitutes(g[0]!, {
+      absence: { ...absence, teacherId: 'absent' },
+      day: 1,
+      grid: g,
+      existingSubstitutions: [],
+      otherAbsences: [],
+      ctx,
+    });
+    expect(ranked[0]!.teacherId).toBe('outOfScope');
+  });
+});

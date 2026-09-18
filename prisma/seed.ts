@@ -31,6 +31,11 @@ type TeacherSeed = {
   subjects: string[];
   /** Whole days the teacher does not work. */
   daysOff?: number[];
+  /**
+   * H7 -- grade levels this teacher is allowed to take. Omitted means no
+   * restriction, which is how most of the staff are recorded.
+   */
+  grades?: number[];
 };
 
 const TEACHERS: TeacherSeed[] = [
@@ -47,10 +52,12 @@ const TEACHERS: TeacherSeed[] = [
   { name: 'Jonas Weber', email: 'jonas.weber@school.test', maxPeriodsPerWeek: 26, subjects: ['MATH', 'PE'] },
   { name: 'Kiran Shah', email: 'kiran.shah@school.test', maxPeriodsPerWeek: 28, subjects: ['ENG', 'ART'] },
   // Four part-timers with whole-day blocks.
-  { name: 'Lucia Ferrari', email: 'lucia.ferrari@school.test', maxPeriodsPerWeek: 16, subjects: ['ART'], daysOff: [1, 2] },
+  // A few teachers are confined to particular grades, the way a real school
+  // separates lower- and upper-school staff.
+  { name: 'Lucia Ferrari', email: 'lucia.ferrari@school.test', maxPeriodsPerWeek: 16, subjects: ['ART'], daysOff: [1, 2], grades: [6, 7] },
   { name: 'Malik Haddad', email: 'malik.haddad@school.test', maxPeriodsPerWeek: 16, subjects: ['MUS'], daysOff: [4, 5] },
-  { name: 'Nadia Petrova', email: 'nadia.petrova@school.test', maxPeriodsPerWeek: 12, subjects: ['MATH', 'BIO'], daysOff: [3, 4, 5] },
-  { name: 'Omar Sissoko', email: 'omar.sissoko@school.test', maxPeriodsPerWeek: 16, subjects: ['GEO', 'HIST'], daysOff: [1, 5] },
+  { name: 'Nadia Petrova', email: 'nadia.petrova@school.test', maxPeriodsPerWeek: 12, subjects: ['MATH', 'BIO'], daysOff: [3, 4, 5], grades: [6] },
+  { name: 'Omar Sissoko', email: 'omar.sissoko@school.test', maxPeriodsPerWeek: 16, subjects: ['GEO', 'HIST'], daysOff: [1, 5], grades: [8, 9] },
 ];
 
 const CLASS_GROUPS = [
@@ -123,6 +130,12 @@ async function main() {
     subjects.set(s.code, created.id);
   }
 
+  // Class groups first: the H7 allow-lists below reference them.
+  const classGroups = [];
+  for (const c of CLASS_GROUPS) {
+    classGroups.push(await prisma.classGroup.create({ data: c }));
+  }
+
   for (const t of TEACHERS) {
     const created = await prisma.teacher.create({
       data: {
@@ -130,6 +143,13 @@ async function main() {
         email: t.email,
         maxPeriodsPerWeek: t.maxPeriodsPerWeek,
         subjects: { create: t.subjects.map((code) => ({ subjectId: subjects.get(code)! })) },
+        classGroups: t.grades
+          ? {
+              create: classGroups
+                .filter((c) => t.grades!.includes(c.gradeLevel))
+                .map((c) => ({ classGroupId: c.id })),
+            }
+          : undefined,
       },
     });
     if (t.daysOff?.length) {
@@ -157,11 +177,10 @@ async function main() {
     });
   }
 
-  for (const c of CLASS_GROUPS) {
-    const created = await prisma.classGroup.create({ data: c });
+  for (const c of classGroups) {
     await prisma.requirement.createMany({
       data: REQUIREMENTS.map((r) => ({
-        classGroupId: created.id,
+        classGroupId: c.id,
         subjectId: subjects.get(r.code)!,
         periodsPerWeek: r.periods,
       })),
@@ -175,6 +194,10 @@ async function main() {
   );
   console.log(
     `Requirements: ${perClass} of ${capacity} periods per class (${Math.round((perClass / capacity) * 100)}% of capacity).`,
+  );
+  const restricted = TEACHERS.filter((t) => t.grades);
+  console.log(
+    `Class-group restrictions: ${restricted.map((t) => `${t.name} (grades ${t.grades!.join(', ')})`).join('; ')}.`,
   );
 }
 

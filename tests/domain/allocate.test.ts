@@ -389,3 +389,102 @@ describe('backtracking', () => {
     ).toEqual([]);
   });
 });
+
+describe('H7 — teacher class-group restriction', () => {
+  /** Two qualified maths teachers; only one of them takes Grade 7-B. */
+  function restrictedSchool() {
+    const ctx = buildContext({
+      grid: { teachingDays: 1, periodsPerDay: 4 },
+      teachers: [
+        teacher('junior', ['math'], { name: 'Junior', classGroupIds: ['c6'] }),
+        teacher('senior', ['math'], { name: 'Senior', classGroupIds: ['c9'] }),
+        teacher('anyone', ['eng'], { name: 'Anyone' }), // unrestricted
+      ],
+      subjects: [subject('math'), subject('eng')],
+      classGroups: [classGroup('c6', 6), classGroup('c9', 9)],
+      unavailability: [],
+    });
+    return { ctx };
+  }
+
+  it('assigns each class only the teacher allowed to take it', () => {
+    const { ctx } = restrictedSchool();
+    const requirements = [requirement('c6', 'math', 2), requirement('c9', 'math', 2)];
+    const result = allocate(input({ ctx, requirements }));
+
+    expect(result.unplaced).toEqual([]);
+    for (const a of result.assignments) {
+      expect(a.teacherId).toBe(a.classGroupId === 'c6' ? 'junior' : 'senior');
+    }
+  });
+
+  it('treats an empty class list as no restriction', () => {
+    const { ctx } = restrictedSchool();
+    const requirements = [requirement('c6', 'eng', 1), requirement('c9', 'eng', 1)];
+    const result = allocate(input({ ctx, requirements }));
+
+    expect(result.unplaced).toEqual([]);
+    expect(result.assignments.every((a) => a.teacherId === 'anyone')).toBe(true);
+  });
+
+  it('diagnoses a class no qualified teacher is assigned to, distinctly from having no teacher at all', () => {
+    const ctx = buildContext({
+      grid: { teachingDays: 1, periodsPerDay: 4 },
+      teachers: [teacher('junior', ['math'], { name: 'Junior', classGroupIds: ['c6'] })],
+      subjects: [subject('math'), subject('music')],
+      classGroups: [classGroup('c6', 6), classGroup('c9', 9)],
+      unavailability: [],
+    });
+    const result = allocate(
+      input({ ctx, requirements: [requirement('c9', 'math', 1), requirement('c9', 'music', 1)] }),
+    );
+
+    const math = result.unplaced.find((u) => u.subjectId === 'math')!;
+    expect(math.reason).toEqual({ code: 'NO_TEACHER_FOR_CLASS', subjectId: 'math', classGroupId: 'c9' });
+    expect(math.message).toContain('none of them is assigned to C9');
+
+    // The subject nobody teaches at all keeps its own, different diagnosis.
+    const music = result.unplaced.find((u) => u.subjectId === 'music')!;
+    expect(music.reason.code).toBe('NO_QUALIFIED_TEACHER');
+  });
+
+  it('never places a restricted teacher with a class outside their list', () => {
+    const { ctx } = restrictedSchool();
+    const requirements = [
+      requirement('c6', 'math', 4),
+      requirement('c9', 'math', 4),
+      requirement('c6', 'eng', 0 + 1),
+    ];
+    const result = allocate(input({ ctx, requirements }));
+
+    for (const a of result.assignments) {
+      const allowed = ctx.teachers.get(a.teacherId)!.classGroupIds;
+      if (allowed.length > 0) expect(allowed).toContain(a.classGroupId);
+    }
+    expect(
+      validateTimetable(result.assignments, ctx, requirements).filter((v) => v.severity === 'ERROR'),
+    ).toEqual([]);
+  });
+
+  it('orders by the teachers eligible for that class, not merely the qualified', () => {
+    // `only` is the single teacher who can take c-tight; `pool` covers the
+    // other class. The constrained item must be placed before the free-for-all
+    // one, or the sole teacher's slots are gone by the time it is reached.
+    const ctx = buildContext({
+      grid: { teachingDays: 1, periodsPerDay: 2 },
+      teachers: [
+        teacher('only', ['math'], { classGroupIds: ['tight'] }),
+        teacher('pool1', ['math']),
+        teacher('pool2', ['math']),
+      ],
+      subjects: [subject('math')],
+      classGroups: [classGroup('tight'), classGroup('open')],
+      unavailability: [],
+    });
+    const requirements = [requirement('tight', 'math', 2), requirement('open', 'math', 2)];
+    const result = allocate(input({ ctx, requirements }));
+
+    expect(result.unplaced).toEqual([]);
+    expect(result.assignments.filter((a) => a.classGroupId === 'tight')).toHaveLength(2);
+  });
+});

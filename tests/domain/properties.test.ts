@@ -28,6 +28,7 @@ const schoolArb: fc.Arbitrary<School> = fc
     maxPeriods: fc.integer({ min: 1, max: 30 }),
     unavailabilityRate: fc.integer({ min: 0, max: 60 }),
     requirementSize: fc.integer({ min: 1, max: 4 }),
+    restrictedRate: fc.integer({ min: 0, max: 70 }),
   })
   .map((cfg) => {
     // A small deterministic PRNG so the generated school is a pure function of
@@ -56,6 +57,12 @@ const schoolArb: fc.Arbitrary<School> = fc
         maxPeriodsPerWeek: 1 + Math.floor(rand() * cfg.maxPeriods),
         active: rand() > 0.1,
         subjectIds: qualifications,
+        // H7: most teachers unrestricted, some confined to a subset, so every
+        // run exercises both arms of the allow-list.
+        classGroupIds:
+          rand() < cfg.restrictedRate / 100
+            ? Array.from({ length: cfg.classCount }, (_, c) => `c${c}`).filter(() => rand() < 0.5)
+            : [],
       };
     });
     const classGroups = Array.from({ length: cfg.classCount }, (_, i) => ({
@@ -219,6 +226,19 @@ describe('solver invariants', () => {
         // and nothing is placed that no requirement asked for
         for (const key of counts.keys()) {
           expect(school.requirements.some((r) => `${r.classGroupId}|${r.subjectId}` === key)).toBe(true);
+        }
+      }),
+      runs,
+    );
+  });
+
+  it('never assigns a restricted teacher to a class outside their list (H7)', () => {
+    fc.assert(
+      fc.property(schoolArb, (school) => {
+        const result = allocate(school);
+        for (const a of result.assignments) {
+          const allowed = school.ctx.teachers.get(a.teacherId)!.classGroupIds;
+          if (allowed.length > 0) expect(allowed).toContain(a.classGroupId);
         }
       }),
       runs,

@@ -28,7 +28,10 @@ export async function getGridConfig() {
 export async function loadDomainContext(): Promise<DomainContext> {
   const [config, teachers, subjects, classGroups, unavailability] = await Promise.all([
     getGridConfig(),
-    prisma.teacher.findMany({ include: { subjects: true }, orderBy: { name: 'asc' } }),
+    prisma.teacher.findMany({
+      include: { subjects: true, classGroups: true },
+      orderBy: { name: 'asc' },
+    }),
     prisma.subject.findMany({ orderBy: { name: 'asc' } }),
     prisma.classGroup.findMany({ orderBy: [{ gradeLevel: 'asc' }, { name: 'asc' }] }),
     prisma.unavailability.findMany(),
@@ -50,6 +53,7 @@ export const toTeacherView = (t: {
   maxPeriodsPerWeek: number;
   active: boolean;
   subjects: Array<{ subjectId: string }>;
+  classGroups?: Array<{ classGroupId: string }>;
 }): TeacherView => ({
   id: t.id,
   name: t.name,
@@ -57,6 +61,7 @@ export const toTeacherView = (t: {
   maxPeriodsPerWeek: t.maxPeriodsPerWeek,
   active: t.active,
   subjectIds: t.subjects.map((s) => s.subjectId).sort(),
+  classGroupIds: (t.classGroups ?? []).map((c) => c.classGroupId).sort(),
 });
 
 export const toSubjectView = (s: {

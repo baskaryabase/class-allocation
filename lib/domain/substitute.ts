@@ -1,3 +1,4 @@
+import { canTeachClass } from './context';
 import {
   type AbsenceView,
   type AssignmentView,
@@ -89,6 +90,10 @@ export function rankSubstitutes(
     if (weekly >= teacher.maxPeriodsPerWeek) continue;
 
     const isQualified = qualified.has(teacher.id);
+    // H7 is a preference here, not a filter: on the day, cover by someone
+    // outside their usual classes beats no cover at all -- the same judgement
+    // the design makes about qualification (7.6).
+    const assignedToClass = canTeachClass(ctx, teacher.id, assignment.classGroupId);
     const loadThatDay = dayLoad.get(teacher.id) ?? 0;
     const alreadyTeachesClass = teachesClass.get(teacher.id)?.has(assignment.classGroupId) ?? false;
     const adjacent = isAdjacent(occupied.get(teacher.id), slot);
@@ -96,6 +101,9 @@ export function rankSubstitutes(
     const reasons: string[] = [];
     if (isQualified) reasons.push(`Qualified for ${ctx.subjects.get(assignment.subjectId)?.name ?? 'the subject'}`);
     else reasons.push('Not qualified for this subject');
+    if (!assignedToClass) {
+      reasons.push(`Not normally assigned to ${ctx.classGroups.get(assignment.classGroupId)?.name ?? 'this class'}`);
+    }
     reasons.push(`${loadThatDay} period${loadThatDay === 1 ? '' : 's'} already today`);
     if (alreadyTeachesClass) reasons.push(`Already teaches ${ctx.classGroups.get(assignment.classGroupId)?.name ?? 'this class'}`);
     if (adjacent) reasons.push('Adjacent to their own periods');
@@ -104,6 +112,7 @@ export function rankSubstitutes(
     // not a hard constraint -- cover is better than no cover.
     const score =
       (isQualified ? 1000 : 0) +
+      (assignedToClass ? 500 : 0) +
       (10 - Math.min(loadThatDay, 10)) * 20 +
       (alreadyTeachesClass ? 30 : 0) +
       (adjacent ? 10 : 0);
@@ -112,6 +121,7 @@ export function rankSubstitutes(
       teacherId: teacher.id,
       teacherName: teacher.name,
       qualified: isQualified,
+      assignedToClass,
       score,
       loadThatDay,
       weeklyLoad: weekly,

@@ -32,6 +32,9 @@ function buildSchool(teacherCount: number, classCount: number, subjectCount = 9)
       maxPeriodsPerWeek: partTime ? 16 : 30,
       active: true,
       subjectIds: [...new Set(subjectIds)],
+      // Benchmarked unrestricted; the restricted case is measured separately
+      // in the sweep below.
+      classGroupIds: [],
     };
   });
 

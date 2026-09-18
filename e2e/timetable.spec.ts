@@ -129,3 +129,47 @@ test('revoking a qualification blocks publication and points at the cell', async
   const focused = page.locator('[aria-roledescription$="assignment"]:focus');
   await expect(focused).toHaveAccessibleName(/violation: .*not qualified/);
 });
+
+/**
+ * H7 -- a teacher may be restricted to particular class groups. Narrowing the
+ * restriction under a placed assignment must block publication, exactly as
+ * revoking a qualification does.
+ */
+test('restricting a teacher to other class groups blocks publication', async ({ page }) => {
+  await openTab(page, 'Timetable');
+  await generateDraft(page);
+
+  const cell = page.locator('[aria-roledescription="draggable assignment"]').first();
+  const label = (await cell.getAttribute('aria-label'))!;
+  const teacherName = label.match(/taught by ([^,]+)/)![1]!;
+
+  // Which class is on screen? The restriction must exclude exactly that one.
+  const classSelect = page.getByLabel('Class group');
+  const shownClass = (await classSelect.locator('option:checked').textContent())!.trim();
+
+  await openTab(page, 'Setup');
+  await page.getByRole('row').filter({ hasText: teacherName }).getByRole('button', { name: 'Edit' }).click();
+
+  const classScope = page.getByRole('group', { name: 'Class groups' });
+  await classScope.getByRole('radio', { name: 'Only these class groups' }).check();
+  // Tick every class group except the one this assignment belongs to.
+  for (const box of await classScope.getByRole('checkbox').all()) {
+    const name = (await box.evaluate((el) => el.closest('label')?.textContent?.trim() ?? ''))!;
+    if (name === shownClass) await box.uncheck();
+    else await box.check();
+  }
+  await page
+    .locator('form')
+    .filter({ has: classScope })
+    .getByRole('button', { name: 'Save' })
+    .click();
+
+  await openTab(page, 'Timetable');
+  await expect(page.getByText(/Publication is blocked/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Publish draft' })).toBeDisabled();
+
+  await page.getByRole('button', { name: /Show details/ }).click();
+  const entry = page.getByRole('listitem').filter({ hasText: 'NOT_ASSIGNED_TO_CLASS' }).first();
+  await expect(entry).toBeVisible();
+  await expect(entry).toContainText(`${teacherName} is not assigned to teach ${shownClass}`);
+});

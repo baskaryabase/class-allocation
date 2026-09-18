@@ -37,6 +37,7 @@ export async function reset() {
   await prisma.requirement.deleteMany();
   await prisma.unavailability.deleteMany();
   await prisma.teacherSubject.deleteMany();
+  await prisma.teacherClassGroup.deleteMany();
   await prisma.teacher.deleteMany();
   await prisma.classGroup.deleteMany();
   await prisma.subject.deleteMany();
@@ -78,6 +79,8 @@ export async function seedSmallSchool() {
 
   const c1 = await prisma.classGroup.create({ data: { name: 'Grade 7-A', gradeLevel: 7 } });
   const c2 = await prisma.classGroup.create({ data: { name: 'Grade 7-B', gradeLevel: 7 } });
+
+  // Ada is unrestricted; the H7 tests add restrictions where they need them.
 
   for (const classGroup of [c1, c2]) {
     await prisma.requirement.createMany({

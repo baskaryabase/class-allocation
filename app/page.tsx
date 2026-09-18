@@ -46,7 +46,10 @@ export default async function Page({
       getGridConfig(),
       loadDomainContext(),
       listRequirements(),
-      prisma.teacher.findMany({ include: { subjects: true }, orderBy: { name: 'asc' } }),
+      prisma.teacher.findMany({
+        include: { subjects: true, classGroups: true },
+        orderBy: { name: 'asc' },
+      }),
       prisma.subject.findMany({ orderBy: { name: 'asc' } }),
       prisma.classGroup.findMany({ orderBy: [{ gradeLevel: 'asc' }, { name: 'asc' }] }),
       prisma.unavailability.findMany(),

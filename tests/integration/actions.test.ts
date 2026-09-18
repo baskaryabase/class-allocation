@@ -356,6 +356,180 @@ describeDb('Server Actions against a real database', () => {
     });
   });
 
+  describe('H7 — teacher class-group restriction', () => {
+    it('persists an allow-list and reads it back', async () => {
+      unwrap(
+        await updateTeacher({
+          id: school.ada.id,
+          name: 'Ada',
+          email: 'ada@school.test',
+          maxPeriodsPerWeek: 6,
+          active: true,
+          subjectIds: [school.math.id],
+          classGroupIds: [school.c1.id],
+        }),
+      );
+      const rows = await prisma.teacherClassGroup.findMany({ where: { teacherId: school.ada.id } });
+      expect(rows.map((r) => r.classGroupId)).toEqual([school.c1.id]);
+    });
+
+    it('replaces the allow-list wholesale, and an empty one clears the restriction', async () => {
+      const save = (classGroupIds: string[]) =>
+        updateTeacher({
+          id: school.ada.id,
+          name: 'Ada',
+          email: 'ada@school.test',
+          maxPeriodsPerWeek: 6,
+          active: true,
+          subjectIds: [school.math.id],
+          classGroupIds,
+        });
+
+      unwrap(await save([school.c1.id, school.c2.id]));
+      expect(await prisma.teacherClassGroup.count({ where: { teacherId: school.ada.id } })).toBe(2);
+
+      unwrap(await save([school.c2.id]));
+      const rows = await prisma.teacherClassGroup.findMany({ where: { teacherId: school.ada.id } });
+      expect(rows.map((r) => r.classGroupId)).toEqual([school.c2.id]);
+
+      unwrap(await save([]));
+      expect(await prisma.teacherClassGroup.count({ where: { teacherId: school.ada.id } })).toBe(0);
+    });
+
+    it('keeps the solver inside each teacher\'s class groups', async () => {
+      // Ada takes 7-A only, Cleo takes 7-B only; Ben covers English anywhere.
+      unwrap(
+        await updateTeacher({
+          id: school.ada.id,
+          name: 'Ada',
+          email: 'ada@school.test',
+          maxPeriodsPerWeek: 6,
+          active: true,
+          subjectIds: [school.math.id],
+          classGroupIds: [school.c1.id],
+        }),
+      );
+      unwrap(
+        await updateTeacher({
+          id: school.cleo.id,
+          name: 'Cleo',
+          email: 'cleo@school.test',
+          maxPeriodsPerWeek: 6,
+          active: true,
+          subjectIds: [school.math.id, school.eng.id],
+          classGroupIds: [school.c2.id],
+        }),
+      );
+
+      const draft = unwrap(await generateDraft({}));
+      expect(draft.unplaced).toEqual([]);
+      for (const a of draft.assignments.filter((x) => x.subjectId === school.math.id)) {
+        expect(a.teacherId).toBe(a.classGroupId === school.c1.id ? school.ada.id : school.cleo.id);
+      }
+    });
+
+    it('rejects a manual reassignment to a teacher outside the class group', async () => {
+      unwrap(
+        await updateTeacher({
+          id: school.cleo.id,
+          name: 'Cleo',
+          email: 'cleo@school.test',
+          maxPeriodsPerWeek: 6,
+          active: true,
+          subjectIds: [school.math.id, school.eng.id],
+          classGroupIds: [school.c2.id],
+        }),
+      );
+      const draft = unwrap(await generateDraft({}));
+      const inC1 = draft.assignments.find(
+        (a) => a.classGroupId === school.c1.id && a.subjectId === school.math.id,
+      )!;
+
+      const failure = expectFailure(
+        await reassignTeacher({ assignmentId: inC1.id, teacherId: school.cleo.id }),
+      );
+      expect(failure.code).toBe('NOT_ASSIGNED_TO_CLASS');
+      expect(failure.message).toContain('not assigned to teach Grade 7-A');
+    });
+
+    it('blocks publication when a restriction is narrowed under a draft (FR-20)', async () => {
+      const draft = unwrap(await generateDraft({}));
+      const target = draft.assignments.find((a) => a.subjectId === school.math.id)!;
+      const otherClass = target.classGroupId === school.c1.id ? school.c2.id : school.c1.id;
+
+      // Confine the placed teacher to the class they are not teaching here.
+      unwrap(
+        await updateTeacher({
+          id: target.teacherId,
+          name: 'Placed',
+          email: `placed-${target.teacherId}@school.test`,
+          maxPeriodsPerWeek: 6,
+          active: true,
+          subjectIds: [school.math.id],
+          classGroupIds: [otherClass],
+        }),
+      );
+
+      const failure = expectFailure(await publishDraft({ versionId: draft.versionId }));
+      expect(failure.code).toBe('HARD_VIOLATION');
+      expect(failure.message).toContain('not assigned to teach');
+      const version = await prisma.timetableVersion.findUnique({ where: { id: draft.versionId } });
+      expect(version?.state).toBe('DRAFT');
+    });
+
+    it('reports a class no eligible teacher covers with its own diagnosis', async () => {
+      unwrap(
+        await updateTeacher({
+          id: school.ada.id,
+          name: 'Ada',
+          email: 'ada@school.test',
+          maxPeriodsPerWeek: 6,
+          active: true,
+          subjectIds: [school.math.id],
+          classGroupIds: [school.c1.id],
+        }),
+      );
+      unwrap(
+        await updateTeacher({
+          id: school.cleo.id,
+          name: 'Cleo',
+          email: 'cleo@school.test',
+          maxPeriodsPerWeek: 6,
+          active: true,
+          subjectIds: [school.eng.id],
+          classGroupIds: [school.c1.id],
+        }),
+      );
+
+      // Nobody qualified for maths now takes 7-B.
+      const draft = unwrap(await generateDraft({}));
+      const unplaced = draft.unplaced.find(
+        (u) => u.classGroupId === school.c2.id && u.subjectId === school.math.id,
+      )!;
+      expect(unplaced.reason.code).toBe('NO_TEACHER_FOR_CLASS');
+      expect(unplaced.message).toContain('none of them is assigned to Grade 7-B');
+    });
+
+    it('removes the restriction rows when the class group is deleted', async () => {
+      unwrap(
+        await updateTeacher({
+          id: school.ada.id,
+          name: 'Ada',
+          email: 'ada@school.test',
+          maxPeriodsPerWeek: 6,
+          active: true,
+          subjectIds: [school.math.id],
+          classGroupIds: [school.c1.id, school.c2.id],
+        }),
+      );
+      const { deleteClassGroup } = await import('@/app/actions/master-data');
+      unwrap(await deleteClassGroup({ id: school.c2.id }));
+
+      const rows = await prisma.teacherClassGroup.findMany({ where: { teacherId: school.ada.id } });
+      expect(rows.map((r) => r.classGroupId)).toEqual([school.c1.id]);
+    });
+  });
+
   describe('substitutes', () => {
     /** 2026-09-21 is a Monday, which is day 1 of the grid. */
     const MONDAY = '2026-09-21';

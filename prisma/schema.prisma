@@ -48,12 +48,16 @@ model Subject {
 }
 
 model Teacher {
-  id                String           @id @default(cuid())
+  id                String             @id @default(cuid())
   name              String
-  email             String           @unique
-  maxPeriodsPerWeek Int              @default(30)
-  active            Boolean          @default(true)
+  email             String             @unique
+  maxPeriodsPerWeek Int                @default(30)
+  active            Boolean            @default(true)
   subjects          TeacherSubject[]
+  // H7. An allow-list, and an empty one means "any class group": the
+  // restriction is the exception, so a teacher who takes anyone stores no
+  // rows, exactly as with Unavailability (see 6.3).
+  classGroups       TeacherClassGroup[]
   unavailability    Unavailability[]
   assignments       Assignment[]
   absences          Absence[]
@@ -72,13 +76,26 @@ model TeacherSubject {
 }
 
 model ClassGroup {
-  id           String        @id @default(cuid())
-  name         String        @unique // "Grade 7-A"
+  id           String              @id @default(cuid())
+  name         String              @unique // "Grade 7-A"
   gradeLevel   Int
   requirements Requirement[]
   assignments  Assignment[]
+  teachers     TeacherClassGroup[]
 
   @@index([gradeLevel])
+}
+
+/// H7 -- which class groups a teacher may be assigned to. No rows for a
+/// teacher means no restriction.
+model TeacherClassGroup {
+  teacherId    String
+  classGroupId String
+  teacher      Teacher    @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  classGroup   ClassGroup @relation(fields: [classGroupId], references: [id], onDelete: Cascade)
+
+  @@id([teacherId, classGroupId])
+  @@index([classGroupId])
 }
 
 model Requirement {

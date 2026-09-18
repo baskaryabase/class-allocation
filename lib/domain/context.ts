@@ -42,6 +42,11 @@ export function buildContext(input: BuildContextInput): DomainContext {
     }
   }
 
+  const classesByTeacher = new Map<string, Set<string>>();
+  for (const t of input.teachers) {
+    if (t.classGroupIds.length > 0) classesByTeacher.set(t.id, new Set(t.classGroupIds));
+  }
+
   const unavailableByTeacher = new Map<string, Set<string>>();
   for (const u of input.unavailability) {
     let set = unavailableByTeacher.get(u.teacherId);
@@ -59,6 +64,7 @@ export function buildContext(input: BuildContextInput): DomainContext {
     classGroups: new Map(input.classGroups.map((c) => [c.id, c])),
     qualifiedBySubject,
     unavailableByTeacher,
+    classesByTeacher,
   };
 }
 
@@ -92,4 +98,26 @@ export function isQualified(ctx: DomainContext, teacherId: string, subjectId: st
 
 export function isUnavailable(ctx: DomainContext, teacherId: string, slot: Slot): boolean {
   return ctx.unavailableByTeacher.get(teacherId)?.has(slotKey(slot)) ?? false;
+}
+
+/**
+ * H7 -- may this teacher be assigned to this class group?
+ *
+ * True when the teacher has no restriction recorded; the allow-list is opt-in
+ * so that adding a class group does not silently exclude every teacher.
+ */
+export function canTeachClass(ctx: DomainContext, teacherId: string, classGroupId: string): boolean {
+  const allowed = ctx.classesByTeacher.get(teacherId);
+  return !allowed || allowed.size === 0 || allowed.has(classGroupId);
+}
+
+/** Active teachers qualified for the subject AND allowed to take the class. */
+export function eligibleFor(
+  ctx: DomainContext,
+  subjectId: string,
+  classGroupId: string,
+): string[] {
+  return [...(ctx.qualifiedBySubject.get(subjectId) ?? [])]
+    .filter((id) => ctx.teachers.get(id)?.active && canTeachClass(ctx, id, classGroupId))
+    .sort();
 }

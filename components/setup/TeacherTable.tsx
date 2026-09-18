@@ -37,6 +37,8 @@ export function TeacherTable({ data }: { data: AppData }) {
       maxPeriodsPerWeek: Number(formData.get('maxPeriodsPerWeek') ?? 30),
       active: formData.get('active') === 'on',
       subjectIds: formData.getAll('subjectIds').map(String),
+      classGroupIds:
+        formData.get('classScope') === 'all' ? [] : formData.getAll('classGroupIds').map(String),
     };
     const result = id ? await update.call(input as never) : await create.call(input as never);
     if (result !== undefined) {
@@ -74,6 +76,7 @@ export function TeacherTable({ data }: { data: AppData }) {
               <tr className="border-b border-[var(--color-line)]">
                 <th scope="col" className="px-4 py-2 text-left font-medium">Name</th>
                 <th scope="col" className="px-2 py-2 text-left font-medium">Qualified for</th>
+                <th scope="col" className="px-2 py-2 text-left font-medium">Class groups</th>
                 <th scope="col" className="px-2 py-2 text-right font-medium">Assigned / max</th>
                 <th scope="col" className="px-2 py-2 text-right font-medium">Blocked slots</th>
                 <th scope="col" className="px-4 py-2 text-right font-medium">
@@ -85,10 +88,11 @@ export function TeacherTable({ data }: { data: AppData }) {
               {data.teachers.map((t) =>
                 editing === t.id ? (
                   <tr key={t.id}>
-                    <td colSpan={5} className="px-4 py-3">
+                    <td colSpan={6} className="px-4 py-3">
                       <TeacherForm
                         teacher={t}
                         subjects={data.subjects}
+                        classGroups={data.classGroups}
                         pending={update.pending}
                         errors={update.fieldErrors}
                         onCancel={() => setEditing(null)}
@@ -115,6 +119,19 @@ export function TeacherTable({ data }: { data: AppData }) {
                           ))
                         )}
                       </span>
+                    </td>
+                    <td className="px-2 py-2">
+                      {t.classGroupIds.length === 0 ? (
+                        <span className="text-[var(--color-muted)]">Any class</span>
+                      ) : (
+                        <span className="flex flex-wrap gap-1">
+                          {t.classGroupIds.map((id) => (
+                            <Badge key={id} tone="brand">
+                              {data.classGroups.find((c) => c.id === id)?.name ?? id}
+                            </Badge>
+                          ))}
+                        </span>
+                      )}
                     </td>
                     <td className="px-2 py-2 text-right">
                       {assigned.get(t.id) ?? 0} / {t.maxPeriodsPerWeek}
@@ -155,9 +172,10 @@ export function TeacherTable({ data }: { data: AppData }) {
               )}
               {adding && (
                 <tr>
-                  <td colSpan={5} className="px-4 py-3">
+                  <td colSpan={6} className="px-4 py-3">
                     <TeacherForm
                       subjects={data.subjects}
+                      classGroups={data.classGroups}
                       pending={create.pending}
                       errors={create.fieldErrors}
                       onCancel={() => setAdding(false)}
@@ -186,6 +204,7 @@ export function TeacherTable({ data }: { data: AppData }) {
 function TeacherForm({
   teacher,
   subjects,
+  classGroups,
   pending,
   errors,
   onCancel,
@@ -193,11 +212,14 @@ function TeacherForm({
 }: {
   teacher?: AppData['teachers'][number];
   subjects: AppData['subjects'];
+  classGroups: AppData['classGroups'];
   pending: boolean;
   errors: Record<string, string[]>;
   onCancel: () => void;
   onSubmit: (formData: FormData) => void;
 }) {
+  const [restricted, setRestricted] = React.useState((teacher?.classGroupIds.length ?? 0) > 0);
+
   return (
     <form
       className="space-y-3"
@@ -247,6 +269,57 @@ function TeacherForm({
               {s.name}
             </label>
           ))}
+        </div>
+      </fieldset>
+
+      <fieldset className="rounded-md border border-[var(--color-line)] px-3 py-2">
+        <legend className="px-1 text-xs font-medium text-[var(--color-muted)]">Class groups</legend>
+        <div className="space-y-1.5">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="radio"
+              name="classScope"
+              value="all"
+              checked={!restricted}
+              onChange={() => setRestricted(false)}
+            />
+            Any class group
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="radio"
+              name="classScope"
+              value="some"
+              checked={restricted}
+              onChange={() => setRestricted(true)}
+            />
+            Only these class groups
+          </label>
+          {restricted && (
+            <div className="flex flex-wrap gap-x-4 gap-y-1 pl-6 pt-1">
+              {classGroups.length === 0 ? (
+                <p className="text-xs text-[var(--color-muted)]">
+                  No class groups exist yet. Add one before restricting a teacher to it.
+                </p>
+              ) : (
+                classGroups.map((c) => (
+                  <label key={c.id} className="flex items-center gap-1.5 text-sm">
+                    <input
+                      type="checkbox"
+                      name="classGroupIds"
+                      value={c.id}
+                      defaultChecked={teacher?.classGroupIds.includes(c.id)}
+                    />
+                    {c.name}
+                  </label>
+                ))
+              )}
+            </div>
+          )}
+          <p className="pt-0.5 text-xs text-slate-400">
+            Leaving this on “any class group” stores no restriction, so the solver may give this teacher
+            any class they are qualified for.
+          </p>
         </div>
       </fieldset>
 

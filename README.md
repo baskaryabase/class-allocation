@@ -83,6 +83,43 @@ solver's constraint checks. The property test that the solver's output always
 passes the validator cross-checks the two, and is the most valuable test in the
 suite (TDD §7.5, §11).
 
+## Constraint model
+
+Hard constraints — a timetable breaking any of these cannot be published:
+
+| ID | Constraint | Violation code |
+| --- | --- | --- |
+| H1 | The assigned teacher is qualified for the subject | `UNQUALIFIED` |
+| H2 | The assigned teacher has no unavailability at that slot | `UNAVAILABLE` |
+| H3 | A teacher holds at most one assignment per slot | `TEACHER_DOUBLE_BOOKED` |
+| H4 | A class group holds at most one assignment per slot | `CLASS_DOUBLE_BOOKED` |
+| H5 | A teacher's total assignments ≤ `maxPeriodsPerWeek` | `OVERLOADED` |
+| H6 | Slot coordinates fall within the configured grid | `OUT_OF_BOUNDS` |
+| **H7** | **The assigned teacher takes that class group** | `NOT_ASSIGNED_TO_CLASS` |
+
+H1–H6 are §7.1 of the design. **H7 is an addition**, not in the document:
+qualification alone decided who could take a class, so any maths teacher could
+be given any class. Each teacher now carries an allow-list of class groups.
+
+- **An empty list means no restriction** — the teacher can take any class
+  group. The restriction is the exception worth recording, the same way §6.3
+  models availability, so most staff store no rows and existing data needed no
+  backfill.
+- Set it per teacher under **Setup → Teachers → Edit → Class groups**, either
+  "Any class group" or an explicit set.
+- The requirement matrix marks a cell red when no active teacher is both
+  qualified for that subject and assigned to that class, so an unstaffable
+  requirement shows at data-entry time rather than in the unplaced panel.
+- The solver's failure diagnosis distinguishes `NO_TEACHER_FOR_CLASS`
+  ("teachers are qualified, none of them takes this class") from
+  `NO_QUALIFIED_TEACHER` — different problems, fixed in different places.
+- **In substitute cover it ranks rather than filters.** An out-of-scope
+  teacher still appears among the candidates, below the eligible ones and
+  labelled, on the same reasoning §7.6 applies to qualification: on the day,
+  cover is better than no cover.
+
+Soft constraints S1–S5 are unchanged from §7.1.
+
 ## Status against the design
 
 Every functional requirement FR-1…FR-29 is implemented. Notes where the
@@ -112,6 +149,8 @@ implementation departed from, or had to decide beyond, the document:
   swap it finds and the trade it declines.
 - **`Subject.core`** was added to the schema; soft constraint S5 ("early-slot
   preference for core subjects") is not expressible without it.
+- **`TeacherClassGroup`** carries H7 above, which is a requirement added after
+  the document was written.
 - **`User` model** for the administrator, alongside the `ADMIN_EMAIL` /
   `ADMIN_PASSWORD_HASH` bootstrap of §10.4, so a seeded deployment has a real
   account.

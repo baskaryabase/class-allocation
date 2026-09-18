@@ -42,7 +42,16 @@ export function rebuildContext(data: AppData): DomainContext {
     classGroups: new Map(data.classGroups.map((c) => [c.id, c])),
     qualifiedBySubject: buildQualified(data),
     unavailableByTeacher: buildUnavailable(data),
+    classesByTeacher: buildClassRestrictions(data),
   };
+}
+
+function buildClassRestrictions(data: AppData): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const t of data.teachers) {
+    if (t.classGroupIds.length > 0) out.set(t.id, new Set(t.classGroupIds));
+  }
+  return out;
 }
 
 function buildQualified(data: AppData): Map<string, Set<string>> {

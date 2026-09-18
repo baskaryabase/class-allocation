@@ -22,6 +22,7 @@ export function teacher(
     maxPeriodsPerWeek: 30,
     active: true,
     subjectIds,
+    classGroupIds: [],
     ...overrides,
   };
 }

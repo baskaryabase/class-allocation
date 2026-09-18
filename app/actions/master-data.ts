@@ -62,8 +62,9 @@ export const createTeacher = action('createTeacher', TeacherInput, async (input)
       maxPeriodsPerWeek: input.maxPeriodsPerWeek,
       active: input.active,
       subjects: { create: input.subjectIds.map((subjectId) => ({ subjectId })) },
+      classGroups: { create: input.classGroupIds.map((classGroupId) => ({ classGroupId })) },
     },
-    include: { subjects: true },
+    include: { subjects: true, classGroups: true },
   });
   revalidatePath('/');
   return teacher;
@@ -73,11 +74,13 @@ export const updateTeacher = action(
   'updateTeacher',
   TeacherInput.extend({ id: z.string().min(1) }),
   async (input) => {
-    // Qualification changes can invalidate a published assignment, so the
-    // caller is warned rather than blocked: the validator will surface the
-    // resulting UNQUALIFIED violation and publication is already gated.
+    // Qualification and class-group changes can invalidate a published
+    // assignment, so the caller is warned rather than blocked: the validator
+    // surfaces the resulting UNQUALIFIED or NOT_ASSIGNED_TO_CLASS violation
+    // and publication is already gated.
     const teacher = await prisma.$transaction(async (tx) => {
       await tx.teacherSubject.deleteMany({ where: { teacherId: input.id } });
+      await tx.teacherClassGroup.deleteMany({ where: { teacherId: input.id } });
       return tx.teacher.update({
         where: { id: input.id },
         data: {
@@ -86,8 +89,9 @@ export const updateTeacher = action(
           maxPeriodsPerWeek: input.maxPeriodsPerWeek,
           active: input.active,
           subjects: { create: input.subjectIds.map((subjectId) => ({ subjectId })) },
+          classGroups: { create: input.classGroupIds.map((classGroupId) => ({ classGroupId })) },
         },
-        include: { subjects: true },
+        include: { subjects: true, classGroups: true },
       });
     });
     revalidatePath('/');
@@ -100,7 +104,7 @@ export const deactivateTeacher = action('deactivateTeacher', IdOnly, async ({ id
   const teacher = await prisma.teacher.update({
     where: { id },
     data: { active: false },
-    include: { subjects: true },
+    include: { subjects: true, classGroups: true },
   });
   revalidatePath('/');
   return teacher;
