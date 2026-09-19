@@ -54,7 +54,7 @@ function buildSchool(teacherCount: number, classCount: number, subjectCount = 9)
   }
 
   const ctx = buildContext({
-    grid: { teachingDays: 5, periodsPerDay: 8 },
+    grid: { teachingDays: 5, periodsPerDay: 8, nonTeachingPeriods: [] },
     teachers,
     subjects,
     classGroups,

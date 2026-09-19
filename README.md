@@ -62,8 +62,10 @@ components/
   timetable/          grid, cells, drag layer, cell menu, diff, unplaced,
                       workload
   substitutes/        absence form, affected periods, ranked candidates
+  special/            special-day list, attendance form, derived plan + grid
 lib/
-  domain/             PURE: allocate, validate, score, substitute, diff, types
+  domain/             PURE: allocate, validate, score, substitute, diff,
+                      specialDay, types
   db/                 Prisma client and repositories
   actions/result.ts   the Server Action boundary
   authz.ts            requireAdmin(), the one authorisation seam
@@ -96,8 +98,29 @@ Hard constraints — a timetable breaking any of these cannot be published:
 | H5 | A teacher's total assignments ≤ `maxPeriodsPerWeek` | `OVERLOADED` |
 | H6 | Slot coordinates fall within the configured grid | `OUT_OF_BOUNDS` |
 | **H7** | **The assigned teacher takes that class group** | `NOT_ASSIGNED_TO_CLASS` |
+| **H8** | **The slot is a teaching period, not a break** | `NON_TEACHING_SLOT` |
 
-H1–H6 are §7.1 of the design. **H7 is an addition**, not in the document:
+H1–H6 are §7.1 of the design. **H7 and H8 are additions**, not in the
+document.
+
+### H8 — non-teaching periods
+
+A period can be marked as carrying no teaching: break, lunch, assembly. It is
+grid-wide, so it is free for every class group. Set it under **Setup → Grid
+shape**, by unticking *Teaching* on that period.
+
+- The solver never offers those slots, the validator rejects anything that
+  lands in one, and drag targets exclude them.
+- Capacity follows: a 5 × 8 grid with one break is 35 periods a week per
+  class, not 40, and the requirement matrix totals against that.
+- Marking a period non-teaching while assignments still sit on it is refused,
+  naming the period — the same treatment shrinking the grid gets. The
+  validator is still the real gate: an assignment that reaches a break period
+  by any other route blocks publication.
+
+### H7 — teacher class groups
+
+
 qualification alone decided who could take a class, so any maths teacher could
 be given any class. Each teacher now carries an allow-list of class groups.
 
@@ -143,14 +166,24 @@ implementation departed from, or had to decide beyond, the document:
   committing, it checks the blocker still has somewhere else to go, so a swap
   is never a trade of one unplaced period for another.
 
-  The result, at `maxBacktracks: 200`: 99.8% placed at target scale (up from
-  99.7% greedy) using 1 backjump and no measurable extra time, and no
-  regression on tight inputs. `tests/domain/allocate.test.ts` covers both the
-  swap it finds and the trade it declines.
+  A blocker is a placement whose removal could create a legal pairing —
+  either a usable teacher parked in a slot the class has free, or one of the
+  class's own periods sitting where a usable teacher is in fact free.
+
+  **Bounded restarts** sit on top. Greedy placement is sensitive to which item
+  gets first refusal on a slot, so when a pass leaves anything unplaced the
+  solver re-runs under up to four deterministic tie-break orderings and keeps
+  the best result. Together these reach **100% placement** at both target and
+  2× scale, at 180 ms p95 against a 2 s budget.
+  `tests/domain/allocate.test.ts` covers the swap it finds, the trade it
+  declines, and a Latin-square day that no ordering solves — it needs the
+  backjump.
 - **`Subject.core`** was added to the schema; soft constraint S5 ("early-slot
   preference for core subjects") is not expressible without it.
-- **`TeacherClassGroup`** carries H7 above, which is a requirement added after
-  the document was written.
+- **`TeacherClassGroup`** carries H7 above, and `GridConfig.nonTeachingPeriods`
+  carries H8; both are requirements added after the document was written.
+- **`SpecialDay`** and a nullable `TimetableVersion.specialDayId` carry special
+  days, below.
 - **`User` model** for the administrator, alongside the `ADMIN_EMAIL` /
   `ADMIN_PASSWORD_HASH` bootstrap of §10.4, so a seeded deployment has a real
   account.
@@ -172,18 +205,52 @@ implementation departed from, or had to decide beyond, the document:
   composite unique constraint; soft weights are environment configuration;
   no substitution notifications.
 
+## Special days
+
+A one-off teaching day outside the weekly grid — a working Saturday, a
+revision day. Not in the design document. Under **Special days** you give it a
+date, a period shape (with its own breaks), and pick who takes part:
+
+- **Attendance is explicit on both sides.** Only the class groups you tick come
+  in, and only the teachers you tick. A Saturday is usually exam years and a
+  handful of staff, not the school.
+- **Weekly unavailability does not carry over.** It describes a normal week,
+  and a part-timer who never works Wednesdays may still come in on a Saturday;
+  opting in is the signal. An **absence recorded for that date still applies**,
+  and a part-day absence is how "only the morning" is expressed. Recording an
+  absence on a date outside the school week is allowed exactly when a special
+  day falls on it.
+- **What gets taught is derived, not typed in.** Each attending class has its
+  teaching periods filled from its own curriculum, prioritising the subjects it
+  is furthest behind on in the published weekly timetable — a working Saturday
+  is usually for catching up. Subjects nobody present can teach that class are
+  left out, since planning them would only produce an unplaceable period. The
+  plan is shown before you generate, with the reason for each line.
+- **No second solver.** A special day is expressed as a one-day
+  `DomainContext` holding only the people taking part; `allocate` and
+  `validateTimetable` run on it unchanged, and its assignments live in an
+  ordinary `TimetableVersion`, so draft/publish, the publication gate and the
+  database's composite constraints all work as they do for the week.
+- The weekly timetable and a special day never see each other: weekly lookups
+  are scoped by `specialDayId: null`.
+- Participants who end up with nothing to teach are named, so you can drop them
+  from the day or give their subject periods.
+- The generated day is **read-only**: its plan is derived, so a hand-moved cell
+  would be silently rewritten on the next regeneration. Change who comes in, or
+  the period shape, and regenerate.
+
 ## Measured against the success criteria
 
 Run `npm run bench` to reproduce:
 
 | Metric | Target | Measured |
 | --- | --- | --- |
-| Solver wall clock, 50 teachers × 30 classes × 40 slots | < 2 s p95 | **60 ms p95** |
-| Same at 2× scale (100 × 60) | — | 240 ms p95 |
-| Requirements auto-placed without intervention | ≥ 90% | **99.8%** (1048 / 1050) |
+| Solver wall clock, 50 teachers × 30 classes × 40 slots | < 2 s p95 | **180 ms p95** |
+| Same at 2× scale (100 × 60) | — | 700 ms p95 |
+| Requirements auto-placed without intervention | ≥ 90% | **100%** (1050 / 1050) |
 | Hard-constraint violations in solver output | 0 | **0** (asserted by property test) |
 | Domain coverage | 95% lines | **100% lines, 92.7% branches** |
-| Test count | — | 136 Vitest + 7 Playwright |
+| Test count | — | 202 Vitest + 11 Playwright |
 
 `npm run bench` also prints a backtracking sweep (0 / 50 / 200 backtracks, and
 a tighter unwind) so the effect of that setting stays visible rather than

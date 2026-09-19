@@ -1,7 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { generateDraft, openTab, signIn } from './helpers';
+import { generateDraft, openTab, signIn, resetDatabase } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
+
+// Spec files share a database and this one changes school-wide settings.
+test.beforeAll(resetDatabase);
 
 /** A Monday, so it falls inside a 5-day grid. */
 const MONDAY = '2026-09-21';

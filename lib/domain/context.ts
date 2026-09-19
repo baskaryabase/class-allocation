@@ -9,7 +9,8 @@ import {
 } from './types';
 
 export type BuildContextInput = {
-  grid: GridShape;
+  /** `nonTeachingPeriods` may be omitted; a grid without breaks is the norm. */
+  grid: Omit<GridShape, 'nonTeachingPeriods'> & { nonTeachingPeriods?: number[] };
   teachers: TeacherView[];
   subjects: SubjectView[];
   classGroups: ClassGroupView[];
@@ -58,7 +59,11 @@ export function buildContext(input: BuildContextInput): DomainContext {
   }
 
   return {
-    grid: input.grid,
+    grid: {
+      teachingDays: input.grid.teachingDays,
+      periodsPerDay: input.grid.periodsPerDay,
+      nonTeachingPeriods: [...new Set(input.grid.nonTeachingPeriods ?? [])].sort((a, b) => a - b),
+    },
     teachers,
     subjects: new Map(input.subjects.map((s) => [s.id, s])),
     classGroups: new Map(input.classGroups.map((c) => [c.id, c])),
@@ -68,18 +73,32 @@ export function buildContext(input: BuildContextInput): DomainContext {
   };
 }
 
-/** All slots of the grid, in deterministic (day, period) order. */
+/**
+ * The teaching slots of the grid, in deterministic (day, period) order.
+ * Non-teaching periods are excluded (H8), so every caller that enumerates
+ * placeable slots skips break and lunch without having to remember to.
+ */
 export function allSlots(grid: GridShape): Slot[] {
+  const free = new Set(grid.nonTeachingPeriods);
   const out: Slot[] = [];
   for (let day = 1; day <= grid.teachingDays; day++) {
     for (let period = 1; period <= grid.periodsPerDay; period++) {
+      if (free.has(period)) continue;
       out.push({ day, period });
     }
   }
   return out;
 }
 
-export const slotCount = (grid: GridShape): number => grid.teachingDays * grid.periodsPerDay;
+/** Teaching periods per day, after breaks are removed. */
+export const teachingPeriodsPerDay = (grid: GridShape): number =>
+  grid.periodsPerDay - new Set(grid.nonTeachingPeriods.filter((p) => p >= 1 && p <= grid.periodsPerDay)).size;
+
+/** Teaching slots in the week: the real capacity of one class group. */
+export const slotCount = (grid: GridShape): number => grid.teachingDays * teachingPeriodsPerDay(grid);
+
+export const isTeachingPeriod = (grid: GridShape, period: number): boolean =>
+  !grid.nonTeachingPeriods.includes(period);
 
 export function inBounds(grid: GridShape, slot: Slot): boolean {
   return (

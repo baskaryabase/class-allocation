@@ -40,6 +40,8 @@ export const GridConfigInput = z.object({
   teachingDays: z.coerce.number().int().min(1).max(7),
   periodsPerDay: z.coerce.number().int().min(1).max(14),
   periodLabels: z.array(z.string().trim().max(16)).default([]),
+  /** H8 -- 1-based indices of the periods that carry no teaching. */
+  nonTeachingPeriods: z.array(z.coerce.number().int().min(1).max(14)).default([]),
 });
 
 export const SlotInput = z.object({
@@ -77,6 +79,24 @@ export const AbsenceInput = z.object({
   periods: z.array(z.coerce.number().int().min(1).max(14)).default([]),
   reason: z.string().trim().max(200).optional(),
 });
+
+const isoDateString = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a YYYY-MM-DD date')
+  .refine((s) => !Number.isNaN(Date.parse(`${s}T00:00:00.000Z`)), 'Not a real date');
+
+export const SpecialDayInput = z.object({
+  id: id.optional(),
+  date: isoDateString,
+  label: z.string().trim().max(120).optional(),
+  periodsPerDay: z.coerce.number().int().min(1).max(14),
+  periodLabels: z.array(z.string().trim().max(16)).default([]),
+  nonTeachingPeriods: z.array(z.coerce.number().int().min(1).max(14)).default([]),
+  classGroupIds: z.array(id).min(1, 'Choose at least one class group'),
+  teacherIds: z.array(id).min(1, 'Choose at least one teacher'),
+});
+
+export const SpecialDayIdInput = z.object({ specialDayId: id });
 
 export const SubstituteCandidatesInput = z.object({ absenceId: id, assignmentId: id });
 export const AssignSubstituteInput = z.object({ absenceId: id, assignmentId: id, teacherId: id });

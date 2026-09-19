@@ -34,6 +34,7 @@ export async function reset() {
   await prisma.absence.deleteMany();
   await prisma.assignment.deleteMany();
   await prisma.timetableVersion.deleteMany();
+  await prisma.specialDay.deleteMany();
   await prisma.requirement.deleteMany();
   await prisma.unavailability.deleteMany();
   await prisma.teacherSubject.deleteMany();

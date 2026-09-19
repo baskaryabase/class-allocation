@@ -44,7 +44,43 @@ type Placement = {
  * iteration order for output, and `durationMs` is the only clock read -- it is
  * excluded from every equality assertion in the test suite.
  */
+/**
+ * Deterministic orderings tried in turn. Greedy placement is sensitive to
+ * which work item gets first refusal on a slot, and a single pass can strand
+ * an item that any other order would have placed -- a 3-period day with three
+ * single-subject teachers and two classes is solvable, but only from some
+ * orders. Re-running under a different tie-break is far simpler, and far
+ * cheaper here, than a deeper search, and best-of keeps it monotonic.
+ */
+const ORDERINGS: ReadonlyArray<{ classes: 1 | -1; subjects: 1 | -1 }> = [
+  { classes: 1, subjects: 1 },
+  { classes: -1, subjects: 1 },
+  { classes: 1, subjects: -1 },
+  { classes: -1, subjects: -1 },
+];
+
 export function allocate(input: AllocationInput): AllocationResult {
+  const started = Date.now();
+  const required = input.requirements.reduce((n, r) => n + r.periodsPerWeek, 0);
+
+  let best = allocateOnce(input, ORDERINGS[0]!);
+  let attempts = 1;
+
+  // Only worth re-ordering if something was left out; a complete timetable
+  // cannot be improved on.
+  for (let i = 1; i < ORDERINGS.length && best.stats.placed + input.locked.length < required; i++) {
+    const candidate = allocateOnce(input, ORDERINGS[i]!);
+    attempts++;
+    if (candidate.stats.placed > best.stats.placed) best = candidate;
+  }
+
+  return {
+    ...best,
+    stats: { ...best.stats, attempts, durationMs: Date.now() - started },
+  };
+}
+
+function allocateOnce(input: AllocationInput, ordering: (typeof ORDERINGS)[number]): AllocationResult {
   const started = Date.now();
   const { ctx, requirements, locked, weights, limits } = input;
 
@@ -90,7 +126,7 @@ export function allocate(input: AllocationInput): AllocationResult {
 
   // --- 3. Order by ascending domain size ------------------------------------
   const slots = allSlots(ctx.grid);
-  const queue = orderItems(items, ctx, slots, occupiedByClass);
+  const queue = orderItems(items, ctx, slots, occupiedByClass, ordering);
 
   // Generated ids must not collide with the ids of the locked assignments
   // handed in -- a locked row from a previous run already carries a `gen:`
@@ -176,6 +212,7 @@ export function allocate(input: AllocationInput): AllocationResult {
       placed: placedAssignments.length - locked.length,
       backtracks,
       durationMs: Date.now() - started,
+      attempts: 1,
     },
   };
 }
@@ -193,6 +230,7 @@ function orderItems(
   ctx: DomainContext,
   slots: Slot[],
   occupiedByClass: Map<string, Set<string>>,
+  ordering: { classes: 1 | -1; subjects: 1 | -1 },
 ): WorkItem[] {
   const sized = items.map((item) => {
     // Eligible for this class, not merely qualified: a subject with many
@@ -211,10 +249,10 @@ function orderItems(
       if (a.size !== b.size) return a.size - b.size;
       const codeA = ctx.subjects.get(a.item.subjectId)?.code ?? a.item.subjectId;
       const codeB = ctx.subjects.get(b.item.subjectId)?.code ?? b.item.subjectId;
-      if (codeA !== codeB) return codeA < codeB ? -1 : 1;
+      if (codeA !== codeB) return (codeA < codeB ? -1 : 1) * ordering.subjects;
       const nameA = ctx.classGroups.get(a.item.classGroupId)?.name ?? a.item.classGroupId;
       const nameB = ctx.classGroups.get(b.item.classGroupId)?.name ?? b.item.classGroupId;
-      if (nameA !== nameB) return nameA < nameB ? -1 : 1;
+      if (nameA !== nameB) return (nameA < nameB ? -1 : 1) * ordering.classes;
       return a.item.index - b.item.index;
     })
     .map((s) => s.item);
@@ -349,12 +387,15 @@ function addTo(map: Map<string, Set<string>>, id: string, value: string): void {
  * dead end, so the unwind discards sound work, and forbidding their pairings
  * permanently narrows options for items that were never the problem.
  *
- * This unwinds the placements that are actually in the way instead: those
- * occupying, for a teacher qualified for this item, a slot the item's class
- * has free. Each is released, its current pairing forbidden so the search
- * cannot simply recreate it, and its work item re-queued *after* the failing
- * item -- which is then retried first and takes the freed slot. The blockers
- * are re-placed afterwards from their remaining options.
+ * This unwinds the placements that are actually in the way instead. A
+ * placement blocks this item if releasing it could create a legal pairing:
+ * either it occupies a slot the item's class has free while holding a teacher
+ * the item could use, or it is one of the item's own class's periods, sitting
+ * in a slot where a qualified teacher is in fact free. Each candidate is
+ * released, its current pairing forbidden so the search cannot simply
+ * recreate it, and its work item re-queued *after* the failing item -- which
+ * is then retried first and takes the freed slot. The blockers are re-placed
+ * afterwards from their remaining options.
  *
  * Returns how many placements it released; 0 means there was nothing to
  * unwind and the caller should record the item as unplaced.
@@ -383,18 +424,39 @@ function backjump(
   // A blocker is a placement of a qualified teacher sitting in a slot this
   // class could use, where the teacher is not declared unavailable -- freeing
   // an unavailable slot would not help.
+  /** Teachers who could take this item at all, ignoring current occupancy. */
+  const usable = [...qualified].filter(
+    (id) => ctx.teachers.get(id)?.active && canTeachClass(ctx, id, item.classGroupId), // H1, H7
+  );
+
   const blockers = history
     .map((placement, index) => ({ placement, index }))
     .filter(({ placement }) => {
       const { teacherId, slot } = placement.candidate;
-      if (!qualified.has(teacherId)) return false;
-      if (!canTeachClass(ctx, teacherId, item.classGroupId)) return false; // H7
       const key = slotKey(slot);
-      if (!wantedSlots.has(key)) return false;
-      if (ctx.unavailableByTeacher.get(teacherId)?.has(key)) return false;
-      // Never unwind work for the failing item's own class: that would free a
-      // slot the class then still occupies with the released item.
-      return placement.item.classGroupId !== item.classGroupId;
+
+      // (a) A teacher this item could use, parked in a slot the class has
+      // free: releasing it hands the item both the teacher and the slot.
+      if (
+        wantedSlots.has(key) &&
+        usable.includes(teacherId) &&
+        !ctx.unavailableByTeacher.get(teacherId)?.has(key)
+      ) {
+        return true;
+      }
+
+      // (b) One of this class's own periods, in a slot where some usable
+      // teacher is free. Releasing it frees the class, not the teacher. The
+      // feasibility check below is what keeps this safe -- it re-places the
+      // item into the state the class is actually left in.
+      if (placement.item.classGroupId === item.classGroupId) {
+        return usable.some(
+          (id) =>
+            !ctx.unavailableByTeacher.get(id)?.has(key) && !state.occupiedByTeacher.get(id)?.has(key),
+        );
+      }
+
+      return false;
     })
     // Most recent first: the shallowest choices are the cheapest to revisit.
     .sort((a, b) => b.index - a.index)
@@ -595,6 +657,8 @@ export function renderUnplacedReason(
       return `Every teacher qualified for ${subject} (${names(reason.teacherIds)}) is unavailable or already booked in all of ${className}'s free slots.`;
     case 'ALL_QUALIFIED_AT_CAPACITY':
       return `Every teacher qualified for ${subject} (${names(reason.teacherIds)}) has reached their weekly maximum. Raise a maximum or share the subject with another teacher.`;
+    case 'NO_TEACHING_PERIODS':
+      return `${className} has no teaching periods available. Every period in the grid is marked non-teaching.`;
     case 'NO_FREE_SLOT_FOR_CLASS':
       return `${className} has no free slot left in the week. Its requirements exceed the available periods.`;
     case 'SEARCH_EXHAUSTED':

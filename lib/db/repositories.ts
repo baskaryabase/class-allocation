@@ -1,5 +1,6 @@
 import { prisma } from './client';
 import { buildContext } from '@/lib/domain/context';
+import { specialDayContext } from '@/lib/domain/specialDay';
 import type {
   AbsenceView,
   AssignmentView,
@@ -7,6 +8,7 @@ import type {
   DomainContext,
   RequirementView,
   SubjectView,
+  SpecialDayView,
   SubstitutionView,
   TeacherView,
 } from '@/lib/domain/types';
@@ -21,7 +23,13 @@ export async function getGridConfig() {
   const existing = await prisma.gridConfig.findUnique({ where: { id: SINGLETON } });
   if (existing) return existing;
   return prisma.gridConfig.create({
-    data: { id: SINGLETON, teachingDays: 5, periodsPerDay: 8, periodLabels: defaultLabels(8) },
+    data: {
+      id: SINGLETON,
+      teachingDays: 5,
+      periodsPerDay: 8,
+      periodLabels: defaultLabels(8),
+      nonTeachingPeriods: [],
+    },
   });
 }
 
@@ -38,7 +46,11 @@ export async function loadDomainContext(): Promise<DomainContext> {
   ]);
 
   return buildContext({
-    grid: { teachingDays: config.teachingDays, periodsPerDay: config.periodsPerDay },
+    grid: {
+      teachingDays: config.teachingDays,
+      periodsPerDay: config.periodsPerDay,
+      nonTeachingPeriods: config.nonTeachingPeriods,
+    },
     teachers: teachers.map(toTeacherView),
     subjects: subjects.map(toSubjectView),
     classGroups: classGroups.map(toClassGroupView),
@@ -106,9 +118,10 @@ export async function listRequirements(): Promise<RequirementView[]> {
   }));
 }
 
+/** The weekly timetable. `specialDayId: null` is what makes it the weekly one. */
 export async function getPublishedVersion() {
   return prisma.timetableVersion.findFirst({
-    where: { state: 'PUBLISHED' },
+    where: { state: 'PUBLISHED', specialDayId: null },
     include: { assignments: true },
     orderBy: { publishedAt: 'desc' },
   });
@@ -116,9 +129,69 @@ export async function getPublishedVersion() {
 
 export async function getDraftVersion() {
   return prisma.timetableVersion.findFirst({
-    where: { state: 'DRAFT' },
+    where: { state: 'DRAFT', specialDayId: null },
     include: { assignments: true },
     orderBy: { createdAt: 'desc' },
+  });
+}
+
+// ---------- Special days ----------
+
+export async function listSpecialDays() {
+  return prisma.specialDay.findMany({
+    include: {
+      classGroups: true,
+      teachers: true,
+      versions: {
+        where: { state: { in: ['DRAFT', 'PUBLISHED'] } },
+        include: { assignments: true },
+        orderBy: { createdAt: 'desc' },
+      },
+    },
+    orderBy: { date: 'asc' },
+  });
+}
+
+export const toSpecialDayView = (d: {
+  id: string;
+  date: Date;
+  label: string | null;
+  periodsPerDay: number;
+  periodLabels: unknown;
+  nonTeachingPeriods: number[];
+  classGroups: Array<{ classGroupId: string }>;
+  teachers: Array<{ teacherId: string }>;
+}): SpecialDayView => ({
+  id: d.id,
+  date: isoDate(d.date),
+  label: d.label,
+  periodsPerDay: d.periodsPerDay,
+  periodLabels: Array.isArray(d.periodLabels)
+    ? (d.periodLabels as string[])
+    : Array.from({ length: d.periodsPerDay }, (_, i) => `P${i + 1}`),
+  nonTeachingPeriods: [...d.nonTeachingPeriods].sort((a, b) => a - b),
+  classGroupIds: d.classGroups.map((c) => c.classGroupId).sort(),
+  teacherIds: d.teachers.map((t) => t.teacherId).sort(),
+});
+
+/**
+ * The domain context for a special day: only the staff and classes taking
+ * part, with that date's absences applied. See lib/domain/specialDay.ts.
+ */
+export async function loadSpecialDayContext(day: SpecialDayView) {
+  const [teachers, subjects, classGroups, absences] = await Promise.all([
+    prisma.teacher.findMany({ include: { subjects: true, classGroups: true } }),
+    prisma.subject.findMany({ orderBy: { name: 'asc' } }),
+    prisma.classGroup.findMany({ orderBy: [{ gradeLevel: 'asc' }, { name: 'asc' }] }),
+    prisma.absence.findMany({ where: { date: parseIsoDate(day.date) } }),
+  ]);
+
+  return specialDayContext({
+    day,
+    teachers: teachers.map(toTeacherView),
+    subjects: subjects.map(toSubjectView),
+    classGroups: classGroups.map(toClassGroupView),
+    absences: absences.map(toAbsenceView),
   });
 }
 

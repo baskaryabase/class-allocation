@@ -39,7 +39,17 @@ export const recordAbsence = action('recordAbsence', AbsenceInput, async (input)
   const { ctx, grid } = await substituteContext(input.date);
 
   if (day > ctx.grid.teachingDays) {
-    throw new DomainError('NOT_A_TEACHING_DAY', 'That date falls outside the school week.');
+    // A special day can fall outside the weekly grid -- that is rather the
+    // point of a working Saturday -- and someone can be absent for it. The
+    // day's own generation reads these absences, so recording one has to be
+    // possible on any date the school is actually open.
+    const specialDay = await prisma.specialDay.findUnique({ where: { date: parseIsoDate(input.date) } });
+    if (!specialDay) {
+      throw new DomainError(
+        'NOT_A_TEACHING_DAY',
+        'That date falls outside the school week, and there is no special day on it.',
+      );
+    }
   }
   if (!input.allDay && input.periods.length === 0) {
     throw new DomainError('NO_PERIODS', 'Select at least one period, or mark the whole day.', {

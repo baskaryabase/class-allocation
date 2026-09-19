@@ -263,3 +263,34 @@ describe('H7 — teacher class-group restriction', () => {
     expect(eligible.find((e) => e.name === 'Cleo')!.legal).toBe(true);
   });
 });
+
+describe('H8 — non-teaching periods', () => {
+  const withBreak = () =>
+    buildContext({
+      grid: { teachingDays: 2, periodsPerDay: 3, nonTeachingPeriods: [2] },
+      teachers: [teacher('t1', ['math'], { name: 'Ada' })],
+      subjects: [subject('math')],
+      classGroups: [classGroup('c1')],
+      unavailability: [],
+    });
+
+  it('flags an assignment placed in a break', () => {
+    const vs = validateTimetable([a({ period: 2 })], withBreak());
+    const v = vs.find((x) => x.code === 'NON_TEACHING_SLOT')!;
+    expect(v.severity).toBe('ERROR');
+    expect(v.message).toContain('period 2, which is marked as non-teaching');
+    expect(hasHardViolation(vs)).toBe(true);
+  });
+
+  it('accepts the teaching periods either side of it', () => {
+    const vs = validateTimetable([a({ period: 1 }), a({ id: 'a2', period: 3 })], withBreak());
+    expect(vs.filter((v) => v.severity === 'ERROR')).toEqual([]);
+  });
+
+  it('excludes break slots from legal drag targets', () => {
+    const ctx = withBreak();
+    const grid = [a({ period: 1 })];
+    const keys = legalTargets(grid[0]!, grid, ctx).map((t) => `${t.day}:${t.period}`);
+    expect(keys).toEqual(['1:1', '1:3', '2:1', '2:3']);
+  });
+});

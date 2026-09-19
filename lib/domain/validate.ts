@@ -41,6 +41,20 @@ export function validateTimetable(
     }
   }
 
+  // --- H8: the slot is a teaching period ----------------------------------
+  for (const a of grid) {
+    if (!ctx.grid.nonTeachingPeriods.includes(a.period)) continue;
+    violations.push({
+      code: 'NON_TEACHING_SLOT',
+      severity: 'ERROR',
+      message: `${label(ctx, a)} is placed in period ${a.period}, which is marked as non-teaching.`,
+      assignmentIds: [a.id],
+      teacherId: a.teacherId,
+      classGroupId: a.classGroupId,
+      slot: { day: a.day, period: a.period },
+    });
+  }
+
   // --- H1: the assigned teacher is qualified for the subject ---------------
   for (const a of grid) {
     const teacher = ctx.teachers.get(a.teacherId);

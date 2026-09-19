@@ -59,7 +59,16 @@ export type AssignmentView = {
   locked: boolean;
 };
 
-export type GridShape = { teachingDays: number; periodsPerDay: number };
+export type GridShape = {
+  teachingDays: number;
+  periodsPerDay: number;
+  /**
+   * H8 -- 1-based period indices that carry no teaching: break, lunch,
+   * assembly. Grid-wide, so they are free for every class group. The solver
+   * never offers them and the validator rejects anything placed in one.
+   */
+  nonTeachingPeriods: number[];
+};
 
 export type DomainContext = {
   grid: GridShape;
@@ -108,6 +117,7 @@ export type AllocationInput = {
 
 export type UnplacedReason =
   | { code: 'NO_QUALIFIED_TEACHER'; subjectId: string }
+  | { code: 'NO_TEACHING_PERIODS'; classGroupId: string }
   | { code: 'NO_TEACHER_FOR_CLASS'; subjectId: string; classGroupId: string }
   | { code: 'ALL_QUALIFIED_UNAVAILABLE'; subjectId: string; teacherIds: string[] }
   | { code: 'ALL_QUALIFIED_AT_CAPACITY'; teacherIds: string[] }
@@ -127,6 +137,8 @@ export type AllocationStats = {
   placed: number;
   backtracks: number;
   durationMs: number;
+  /** How many orderings were tried before this result was kept. */
+  attempts: number;
 };
 
 export type AllocationResult = {
@@ -143,6 +155,7 @@ export type ViolationCode =
   | 'CLASS_DOUBLE_BOOKED'
   | 'OVERLOADED'
   | 'OUT_OF_BOUNDS'
+  | 'NON_TEACHING_SLOT'
   | 'REQUIREMENT_UNMET'
   | 'TEACHER_IDLE';
 
@@ -193,3 +206,38 @@ export const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'
 export function dayName(day: number): string {
   return DAY_NAMES[day - 1] ?? `Day ${day}`;
 }
+
+// ---------------------------------------------------------------------------
+// Special days
+// ---------------------------------------------------------------------------
+
+/**
+ * A one-off teaching day outside the weekly grid -- a working Saturday.
+ *
+ * Attendance is explicit on both sides: only `classGroupIds` come in, and
+ * only `teacherIds` are on site. Weekly unavailability does NOT carry over,
+ * because it describes a normal week; a part-timer who never works Wednesdays
+ * may still come in on a Saturday, and their opting in is the signal that
+ * matters. Absences recorded for the date still apply, which is where
+ * period-level "only the morning" comes from.
+ */
+export type SpecialDayView = {
+  id: string;
+  /** ISO date, YYYY-MM-DD. */
+  date: string;
+  label: string | null;
+  periodsPerDay: number;
+  periodLabels: string[];
+  nonTeachingPeriods: number[];
+  classGroupIds: string[];
+  teacherIds: string[];
+};
+
+/** One line of the plan the solver is asked to satisfy for a special day. */
+export type SpecialDayPlanItem = {
+  classGroupId: string;
+  subjectId: string;
+  periods: number;
+  /** Why this subject got these periods, rendered for the UI. */
+  rationale: string;
+};

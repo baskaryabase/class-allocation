@@ -29,6 +29,8 @@ export function TimetableGrid({
   substitutions,
   readOnly,
   versionId,
+  dayHeadings,
+  caption,
 }: {
   data: AppData;
   assignments: AssignmentView[];
@@ -52,6 +54,13 @@ export function TimetableGrid({
    * waits on this rather than on a sleep.
    */
   versionId: string | undefined;
+  /**
+   * Column headings, when the days are not the weekly Monday..Friday -- a
+   * special day is one dated column.
+   */
+  dayHeadings?: string[];
+  /** Overrides the visible title and the table caption. */
+  caption?: string;
 }) {
   const days = Array.from({ length: data.grid.teachingDays }, (_, i) => i + 1);
   const periods = Array.from({ length: data.grid.periodsPerDay }, (_, i) => i + 1);
@@ -87,10 +96,12 @@ export function TimetableGrid({
     [substitutions],
   );
 
-  const title =
+  const subject =
     view === 'class'
       ? (data.classGroups.find((c) => c.id === classGroupId)?.name ?? 'Class')
       : (data.teachers.find((t) => t.id === teacherId)?.name ?? 'Teacher');
+  const title = caption ? `${subject} — ${caption}` : subject;
+  const heading = (day: number) => dayHeadings?.[day - 1] ?? dayName(day);
 
   const blockedForTeacher = React.useMemo(
     () => (view === 'teacher' && teacherId ? (ctx.unavailableByTeacher.get(teacherId) ?? new Set<string>()) : new Set<string>()),
@@ -103,15 +114,16 @@ export function TimetableGrid({
       data-version-id={versionId ?? 'none'}
     >
       <span className="print-title">
-        {title} — weekly timetable{data.draft ? ' (draft)' : ''}
+        {caption ? title : `${title} — weekly timetable${data.draft ? ' (draft)' : ''}`}
       </span>
       <table className="w-full table-fixed border-collapse text-xs">
         <caption className="sr-only">
-          {view === 'class'
-            ? `Weekly timetable for ${title}. Rows are periods, columns are days.`
-            : `Weekly timetable for ${title}. Rows are periods, columns are days.`}{' '}
-          Each cell is focusable: press Space to pick up an assignment, arrow keys to move it, Space again to
-          drop, and Enter to open the cell menu.
+          {caption
+            ? `${caption} for ${subject}. Rows are periods.`
+            : `Weekly timetable for ${subject}. Rows are periods, columns are days.`}{' '}
+          {readOnly
+            ? 'This timetable is read-only.'
+            : 'Each cell is focusable: press Space to pick up an assignment, arrow keys to move it, Space again to drop, and Enter to open the cell menu.'}
         </caption>
         <thead>
           <tr className="border-b border-[var(--color-line)] bg-slate-50 text-[var(--color-muted)]">
@@ -120,20 +132,39 @@ export function TimetableGrid({
             </th>
             {days.map((day) => (
               <th key={day} scope="col" className="px-2 py-2 text-left font-medium">
-                {dayName(day)}
+                {heading(day)}
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {periods.map((period) => (
-            <tr key={period} className="border-b border-[var(--color-line)] last:border-0">
+          {periods.map((period) => {
+            const nonTeaching = data.grid.nonTeachingPeriods.includes(period);
+            return (
+            <tr
+              key={period}
+              className={cn(
+                'border-b border-[var(--color-line)] last:border-0',
+                nonTeaching && 'bg-slate-50',
+              )}
+            >
               <th scope="row" className="px-2 py-1 text-left align-top font-normal text-[var(--color-muted)]">
                 <span className="block font-medium text-[var(--color-ink)]">
                   {data.grid.periodLabels[period - 1] ?? `P${period}`}
                 </span>
+                {nonTeaching && <span className="block text-[10px] text-slate-400">no teaching</span>}
               </th>
-              {days.map((day) => {
+              {nonTeaching ? (
+                // H8 -- one spanning cell rather than empty droppables: there
+                // is nothing to place here, for any class group.
+                <td
+                  colSpan={days.length}
+                  className="border-l border-[var(--color-line)] px-2 py-2 text-[11px] text-slate-400"
+                >
+                  {data.grid.periodLabels[period - 1] ?? `Period ${period}`} — no teaching scheduled
+                </td>
+              ) : (
+              days.map((day) => {
                 const key = `${day}:${period}`;
                 const assignment = bySlot.get(key);
                 return (
@@ -149,15 +180,18 @@ export function TimetableGrid({
                     autoFocus={focusSlot?.day === day && focusSlot?.period === period}
                     teacherBlocked={blockedForTeacher.has(key)}
                     substituteTeacherId={assignment ? substituted.get(assignment.id) : undefined}
+                    dayHeading={heading(day)}
                     view={view}
                     readOnly={readOnly}
                     onOpenMenu={onOpenMenu}
                     onToggleLock={onToggleLock}
                   />
                 );
-              })}
+              })
+              )}
             </tr>
-          ))}
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -175,6 +209,7 @@ function GridCell({
   autoFocus,
   teacherBlocked,
   substituteTeacherId,
+  dayHeading,
   view,
   readOnly,
   onOpenMenu,
@@ -190,6 +225,7 @@ function GridCell({
   autoFocus: boolean;
   teacherBlocked: boolean;
   substituteTeacherId: string | undefined;
+  dayHeading: string;
   view: ViewMode;
   readOnly: boolean;
   onOpenMenu: (assignment: AssignmentView) => void;
@@ -209,7 +245,7 @@ function GridCell({
         isOver && droppable && 'bg-blue-50 ring-2 ring-inset ring-[var(--color-brand)]',
         teacherBlocked && !assignment && 'bg-[repeating-linear-gradient(45deg,#f8fafc,#f8fafc_4px,#f1f5f9_4px,#f1f5f9_8px)]',
       )}
-      aria-label={`${dayName(slot.day)} period ${slot.period}`}
+      aria-label={`${dayHeading} period ${slot.period}`}
     >
       {assignment ? (
         <DraggableCell

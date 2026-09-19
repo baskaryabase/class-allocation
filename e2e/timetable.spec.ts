@@ -1,7 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { generateDraft, openTab, signIn } from './helpers';
+import { generateDraft, openTab, signIn, resetDatabase } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
+
+// Spec files share a database and this one changes school-wide settings.
+test.beforeAll(resetDatabase);
 
 test.beforeEach(async ({ page }) => {
   await signIn(page);

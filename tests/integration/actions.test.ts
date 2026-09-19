@@ -28,6 +28,15 @@ const { recordAbsence, assignSubstitute, getSubstituteCandidates } = await impor
   '@/app/actions/substitutes'
 );
 const { exportCsv } = await import('@/app/actions/export');
+const {
+  createSpecialDay,
+  updateSpecialDay,
+  deleteSpecialDay,
+  generateSpecialDayDraft,
+  publishSpecialDay,
+  discardSpecialDayDraft,
+  previewSpecialDayPlan,
+} = await import('@/app/actions/special-days');
 
 const describeDb = hasDatabase ? describe : describe.skip;
 
@@ -551,12 +560,30 @@ describeDb('Server Actions against a real database', () => {
       expect(result.affectedAssignments.every((a) => a.day === 1)).toBe(true);
     });
 
-    it('rejects a date outside the school week', async () => {
+    it('rejects a date outside the school week with no special day on it', async () => {
       // 2026-09-26 is a Saturday; the grid has 2 teaching days.
       const failure = expectFailure(
         await recordAbsence({ teacherId: school.ada.id, date: '2026-09-26', allDay: true, periods: [] }),
       );
       expect(failure.code).toBe('NOT_A_TEACHING_DAY');
+    });
+
+    it('accepts an absence on a Saturday that has a special day', async () => {
+      const { createSpecialDay: create } = await import('@/app/actions/special-days');
+      unwrap(
+        await create({
+          date: '2026-09-26',
+          periodsPerDay: 2,
+          periodLabels: ['P1', 'P2'],
+          nonTeachingPeriods: [],
+          classGroupIds: [school.c1.id],
+          teacherIds: [school.ada.id],
+        }),
+      );
+      const recorded = unwrap(
+        await recordAbsence({ teacherId: school.ada.id, date: '2026-09-26', allDay: true, periods: [] }),
+      );
+      expect(recorded.absence.date).toBe('2026-09-26');
     });
 
     it('assigns cover as an overlay without touching the base assignment', async () => {
@@ -606,6 +633,221 @@ describeDb('Server Actions against a real database', () => {
           }),
         ).code,
       ).toBe('SAME_TEACHER');
+    });
+  });
+
+  describe('H8 — non-teaching periods', () => {
+    it('persists the break periods and excludes them from generation', async () => {
+      unwrap(
+        await updateGridConfig({
+          teachingDays: 2,
+          periodsPerDay: 3,
+          periodLabels: ['P1', 'Break', 'P3'],
+          nonTeachingPeriods: [2],
+        }),
+      );
+
+      const draft = unwrap(await generateDraft({}));
+      expect(draft.assignments.some((a) => a.period === 2)).toBe(false);
+      expect(draft.assignments).toHaveLength(6);
+    });
+
+    it('refuses to mark a period non-teaching under existing assignments', async () => {
+      const draft = unwrap(await generateDraft({}));
+      const occupied = draft.assignments[0]!.period;
+
+      const failure = expectFailure(
+        await updateGridConfig({
+          teachingDays: 2,
+          periodsPerDay: 3,
+          periodLabels: [],
+          nonTeachingPeriods: [occupied],
+        }),
+      );
+      expect(failure.code).toBe('WOULD_STRAND_ASSIGNMENTS');
+      expect(failure.message).toContain(`Period ${occupied}`);
+
+      const config = await prisma.gridConfig.findUnique({ where: { id: 'singleton' } });
+      expect(config?.nonTeachingPeriods).toEqual([]);
+    });
+
+    it('refuses to mark every period non-teaching', async () => {
+      const failure = expectFailure(
+        await updateGridConfig({
+          teachingDays: 2,
+          periodsPerDay: 3,
+          periodLabels: [],
+          nonTeachingPeriods: [1, 2, 3],
+        }),
+      );
+      expect(failure.code).toBe('NO_TEACHING_PERIODS');
+    });
+
+    it('blocks publication when a break is declared under a draft', async () => {
+      const draft = unwrap(await generateDraft({}));
+      const occupied = draft.assignments[0]!.period;
+      // Bypass the action's guard to prove the validator is the real gate.
+      await prisma.gridConfig.update({
+        where: { id: 'singleton' },
+        data: { nonTeachingPeriods: [occupied] },
+      });
+
+      const failure = expectFailure(await publishDraft({ versionId: draft.versionId }));
+      expect(failure.code).toBe('HARD_VIOLATION');
+      expect(failure.message).toContain('non-teaching');
+    });
+  });
+
+  describe('special days', () => {
+    /** 2026-10-10 is a Saturday, outside the 2-day grid of this fixture. */
+    const SATURDAY = '2026-10-10';
+
+    const dayInput = (over: Record<string, unknown> = {}) => ({
+      date: SATURDAY,
+      label: 'Revision Saturday',
+      periodsPerDay: 3,
+      periodLabels: ['P1', 'Break', 'P3'],
+      nonTeachingPeriods: [2],
+      classGroupIds: [school.c1.id],
+      teacherIds: [school.ada.id, school.ben.id],
+      ...over,
+    });
+
+    it('creates a day with explicit attendance on both sides', async () => {
+      const day = unwrap(await createSpecialDay(dayInput()));
+      expect(day.date).toBe(SATURDAY);
+      expect(day.classGroupIds).toEqual([school.c1.id]);
+      expect(day.teacherIds.sort()).toEqual([school.ada.id, school.ben.id].sort());
+      expect(day.nonTeachingPeriods).toEqual([2]);
+    });
+
+    it('rejects a day with nobody attending', async () => {
+      const noClasses = await createSpecialDay(dayInput({ classGroupIds: [] }));
+      expect(expectFailure(noClasses).code).toBe('VALIDATION_FAILED');
+      const noTeachers = await createSpecialDay(dayInput({ teacherIds: [] }));
+      expect(expectFailure(noTeachers).code).toBe('VALIDATION_FAILED');
+    });
+
+    it('plans only subjects the attending teachers can cover', async () => {
+      // Ada teaches maths, Ben teaches English -- both attend, so both count.
+      const day = unwrap(await createSpecialDay(dayInput()));
+      const { plan, capacity } = unwrap(await previewSpecialDayPlan({ specialDayId: day.id }));
+
+      expect(capacity).toBe(2); // 3 periods, one of them a break
+      expect(plan.reduce((n, p) => n + p.periods, 0)).toBe(2);
+      expect(plan.every((p) => p.classGroupId === school.c1.id)).toBe(true);
+
+      // With only Ada in, English drops out of the plan entirely.
+      unwrap(await updateSpecialDay({ ...dayInput(), id: day.id, teacherIds: [school.ada.id] }));
+      const mathsOnly = unwrap(await previewSpecialDayPlan({ specialDayId: day.id }));
+      expect(mathsOnly.plan.every((p) => p.subjectId === school.math.id)).toBe(true);
+    });
+
+    it('generates, validates and publishes a day of its own', async () => {
+      const day = unwrap(await createSpecialDay(dayInput()));
+      const draft = unwrap(await generateSpecialDayDraft({ specialDayId: day.id }));
+
+      expect(draft.assignments).toHaveLength(2);
+      expect(draft.assignments.every((a) => a.day === 1)).toBe(true);
+      expect(draft.assignments.some((a) => a.period === 2)).toBe(false); // H8
+      expect(draft.unplaced).toEqual([]);
+
+      unwrap(await publishSpecialDay({ specialDayId: day.id }));
+      const versions = await prisma.timetableVersion.findMany({ where: { specialDayId: day.id } });
+      expect(versions.filter((v) => v.state === 'PUBLISHED')).toHaveLength(1);
+    });
+
+    it('keeps the weekly timetable and the special day apart', async () => {
+      const weekly = unwrap(await generateDraft({}));
+      unwrap(await publishDraft({ versionId: weekly.versionId }));
+
+      const day = unwrap(await createSpecialDay(dayInput()));
+      unwrap(await generateSpecialDayDraft({ specialDayId: day.id }));
+      unwrap(await publishSpecialDay({ specialDayId: day.id }));
+
+      // The weekly lookups must not see the special day's version.
+      const published = await prisma.timetableVersion.findFirst({
+        where: { state: 'PUBLISHED', specialDayId: null },
+        include: { assignments: true },
+      });
+      expect(published?.id).toBe(weekly.versionId);
+      expect(published?.assignments).toHaveLength(6);
+
+      // And regenerating the weekly draft leaves the special day alone.
+      unwrap(await generateDraft({}));
+      expect(await prisma.timetableVersion.count({ where: { specialDayId: day.id } })).toBe(1);
+    });
+
+    it('never uses a teacher who did not come in', async () => {
+      // Cleo teaches both subjects but is not invited.
+      const day = unwrap(await createSpecialDay(dayInput()));
+      const draft = unwrap(await generateSpecialDayDraft({ specialDayId: day.id }));
+      expect(draft.assignments.some((a) => a.teacherId === school.cleo.id)).toBe(false);
+    });
+
+    it('honours an absence recorded for the date', async () => {
+      const day = unwrap(await createSpecialDay(dayInput({ teacherIds: [school.ada.id] })));
+      unwrap(
+        await recordAbsence({ teacherId: school.ada.id, date: SATURDAY, allDay: false, periods: [1] }),
+      );
+
+      const draft = unwrap(await generateSpecialDayDraft({ specialDayId: day.id }));
+      expect(draft.assignments.every((a) => a.period !== 1)).toBe(true);
+    });
+
+    it('discards the draft when attendance changes underneath it', async () => {
+      const day = unwrap(await createSpecialDay(dayInput()));
+      unwrap(await generateSpecialDayDraft({ specialDayId: day.id }));
+      expect(await prisma.timetableVersion.count({ where: { specialDayId: day.id, state: 'DRAFT' } })).toBe(1);
+
+      unwrap(await updateSpecialDay({ ...dayInput(), id: day.id, teacherIds: [school.ada.id] }));
+      expect(await prisma.timetableVersion.count({ where: { specialDayId: day.id, state: 'DRAFT' } })).toBe(0);
+    });
+
+    it('blocks publication when a participant drops out after generating', async () => {
+      const day = unwrap(await createSpecialDay(dayInput()));
+      const draft = unwrap(await generateSpecialDayDraft({ specialDayId: day.id }));
+      const placed = draft.assignments[0]!.teacherId;
+
+      // Remove that teacher from the day without touching the draft.
+      await prisma.specialDayTeacher.delete({
+        where: { specialDayId_teacherId: { specialDayId: day.id, teacherId: placed } },
+      });
+
+      const failure = expectFailure(await publishSpecialDay({ specialDayId: day.id }));
+      expect(failure.code).toBe('HARD_VIOLATION');
+      const versions = await prisma.timetableVersion.findMany({ where: { specialDayId: day.id } });
+      expect(versions.every((v) => v.state === 'DRAFT')).toBe(true);
+    });
+
+    it('refuses to generate a day with no teaching periods or no plan', async () => {
+      const allBreaks = unwrap(
+        await createSpecialDay(dayInput({ date: '2026-10-17', nonTeachingPeriods: [1, 3] })),
+      );
+      // one teaching period remains (2), so give it a class with no curriculum
+      await prisma.requirement.deleteMany({ where: { classGroupId: school.c2.id } });
+      const noPlan = unwrap(
+        await createSpecialDay(dayInput({ date: '2026-10-24', classGroupIds: [school.c2.id] })),
+      );
+      expect(expectFailure(await generateSpecialDayDraft({ specialDayId: noPlan.id })).code).toBe('NO_PLAN');
+      expect(allBreaks.nonTeachingPeriods).toEqual([1, 3]);
+    });
+
+    it('discards a draft and deletes the day with its timetables', async () => {
+      const day = unwrap(await createSpecialDay(dayInput()));
+      unwrap(await generateSpecialDayDraft({ specialDayId: day.id }));
+      unwrap(await discardSpecialDayDraft({ specialDayId: day.id }));
+      expect(await prisma.timetableVersion.count({ where: { specialDayId: day.id } })).toBe(0);
+
+      unwrap(await generateSpecialDayDraft({ specialDayId: day.id }));
+      unwrap(await deleteSpecialDay({ specialDayId: day.id }));
+      expect(await prisma.specialDay.count()).toBe(0);
+      expect(await prisma.timetableVersion.count({ where: { specialDayId: { not: null } } })).toBe(0);
+    });
+
+    it('rejects a second day on the same date', async () => {
+      unwrap(await createSpecialDay(dayInput()));
+      expect(expectFailure(await createSpecialDay(dayInput())).code).toBe('DUPLICATE');
     });
   });
 

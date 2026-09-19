@@ -7,6 +7,7 @@ import { cn } from '@/lib/cn';
 import { SetupTab } from '@/components/setup/SetupTab';
 import { TimetableTab } from '@/components/timetable/TimetableTab';
 import { SubstitutesTab } from '@/components/substitutes/SubstitutesTab';
+import { SpecialDaysTab } from '@/components/special/SpecialDaysTab';
 import { Badge } from '@/components/ui/primitives';
 
 export function AppShell({
@@ -77,6 +78,7 @@ export function AppShell({
         {tab === 'setup' && <SetupTab data={data} />}
         {tab === 'timetable' && <TimetableTab data={data} hasMasterData={hasMasterData} />}
         {tab === 'substitutes' && <SubstitutesTab data={data} />}
+        {tab === 'special' && <SpecialDaysTab data={data} />}
       </main>
     </div>
   );

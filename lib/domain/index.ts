@@ -5,3 +5,4 @@ export * from './allocate';
 export * from './validate';
 export * from './substitute';
 export * from './diff';
+export * from './specialDay';

@@ -232,10 +232,51 @@ export const updateGridConfig = action('updateGridConfig', GridConfigInput, asyn
       ? input.periodLabels
       : Array.from({ length: input.periodsPerDay }, (_, i) => input.periodLabels[i] ?? `P${i + 1}`);
 
+  const nonTeaching = [...new Set(input.nonTeachingPeriods)]
+    .filter((p) => p >= 1 && p <= input.periodsPerDay)
+    .sort((a, b) => a - b);
+
+  if (nonTeaching.length >= input.periodsPerDay) {
+    throw new DomainError(
+      'NO_TEACHING_PERIODS',
+      'At least one period a day has to be a teaching period.',
+      { nonTeachingPeriods: ['Leave one period free of the break marking'] },
+    );
+  }
+
+  // H8 -- marking a period non-teaching under existing assignments would make
+  // a published timetable invalid the moment it is saved. Refuse, and say
+  // which period is in the way, exactly as shrinking the grid does.
+  const occupied = await prisma.assignment.findMany({
+    where: {
+      version: { state: { in: ['DRAFT', 'PUBLISHED'] }, specialDayId: null },
+      period: { in: nonTeaching },
+    },
+    select: { period: true },
+    take: 1,
+  });
+  if (occupied.length > 0) {
+    throw new DomainError(
+      'WOULD_STRAND_ASSIGNMENTS',
+      `Period ${occupied[0]!.period} still has assignments on it. Move or delete them before marking it non-teaching.`,
+    );
+  }
+
   const config = await prisma.gridConfig.upsert({
     where: { id: SINGLETON },
-    create: { id: SINGLETON, ...input, periodLabels: labels },
-    update: { teachingDays: input.teachingDays, periodsPerDay: input.periodsPerDay, periodLabels: labels },
+    create: {
+      id: SINGLETON,
+      teachingDays: input.teachingDays,
+      periodsPerDay: input.periodsPerDay,
+      periodLabels: labels,
+      nonTeachingPeriods: nonTeaching,
+    },
+    update: {
+      teachingDays: input.teachingDays,
+      periodsPerDay: input.periodsPerDay,
+      periodLabels: labels,
+      nonTeachingPeriods: nonTeaching,
+    },
   });
   revalidatePath('/');
   return config;

@@ -12,7 +12,7 @@ const assignments: AssignmentView[] = [
 ];
 
 const data: AppData = {
-  grid: { teachingDays: 2, periodsPerDay: 2, periodLabels: ['P1', 'P2'] },
+  grid: { teachingDays: 2, periodsPerDay: 2, nonTeachingPeriods: [], periodLabels: ['P1', 'P2'] },
   teachers: [
     { id: 't1', name: 'Ada', email: 'a@s.test', maxPeriodsPerWeek: 10, active: true, subjectIds: ['math'], classGroupIds: [] },
     { id: 't2', name: 'Ben', email: 'b@s.test', maxPeriodsPerWeek: 10, active: true, subjectIds: ['eng'], classGroupIds: [] },
@@ -32,6 +32,7 @@ const data: AppData = {
   dayForDate: 1,
   absences: [],
   substitutions: [],
+  specialDays: [],
 };
 
 const ctx = rebuildContext(data);

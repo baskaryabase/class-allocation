@@ -6,6 +6,8 @@ import type {
   GridShape,
   RequirementView,
   SubjectView,
+  SpecialDayPlanItem,
+  SpecialDayView,
   SubstitutionView,
   TeacherView,
   Unplaced,
@@ -32,11 +34,26 @@ export type AppData = {
   dayForDate: number;
   absences: Array<AbsenceView & { teacherName: string; reason: string | null }>;
   substitutions: SubstitutionView[];
+  specialDays: SpecialDayDetail[];
+};
+
+/** A special day with whatever timetable it currently has. */
+export type SpecialDayDetail = SpecialDayView & {
+  draft: { versionId: string; assignments: AssignmentView[] } | null;
+  published: { versionId: string; publishedAt: string | null; assignments: AssignmentView[] } | null;
+  plan: SpecialDayPlanItem[];
+  violations: Violation[];
+  unplaced: Unplaced[];
+  capacity: number;
 };
 
 export function rebuildContext(data: AppData): DomainContext {
   return {
-    grid: { teachingDays: data.grid.teachingDays, periodsPerDay: data.grid.periodsPerDay },
+    grid: {
+      teachingDays: data.grid.teachingDays,
+      periodsPerDay: data.grid.periodsPerDay,
+      nonTeachingPeriods: data.grid.nonTeachingPeriods,
+    },
     teachers: new Map(data.teachers.map((t) => [t.id, t])),
     subjects: new Map(data.subjects.map((s) => [s.id, s])),
     classGroups: new Map(data.classGroups.map((c) => [c.id, c])),
@@ -78,15 +95,26 @@ function buildUnavailable(data: AppData): Map<string, Set<string>> {
   return out;
 }
 
-export type Tab = 'setup' | 'timetable' | 'substitutes';
+export type Tab = 'setup' | 'timetable' | 'substitutes' | 'special';
 export const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'setup', label: 'Setup' },
   { id: 'timetable', label: 'Timetable' },
   { id: 'substitutes', label: 'Substitutes' },
+  { id: 'special', label: 'Special days' },
 ];
 
 export const isTab = (value: string | undefined): value is Tab =>
-  value === 'setup' || value === 'timetable' || value === 'substitutes';
+  value === 'setup' || value === 'timetable' || value === 'substitutes' || value === 'special';
+
+/** The one-day context a special day's grid is rendered against. */
+export function specialDayGrid(day: SpecialDayView) {
+  return {
+    teachingDays: 1,
+    periodsPerDay: day.periodsPerDay,
+    nonTeachingPeriods: day.nonTeachingPeriods,
+    periodLabels: day.periodLabels,
+  };
+}
 
 /**
  * Formats an ISO instant identically on the server and in the browser.

@@ -1,4 +1,17 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { expect, type Page } from '@playwright/test';
+
+const run = promisify(execFile);
+
+/**
+ * Reseeds the database. Spec files share one database and several of them
+ * change school-wide settings -- the grid shape, a teacher's qualifications --
+ * so without this the order files happen to run in decides whether they pass.
+ */
+export async function resetDatabase() {
+  await run('npm', ['run', 'seed'], { cwd: process.cwd() });
+}
 
 export const ADMIN_EMAIL = process.env.ADMIN_EMAIL ?? 'admin@school.test';
 export const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? 'allocate';

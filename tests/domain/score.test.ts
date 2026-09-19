@@ -6,8 +6,10 @@ import {
   eligibleFor,
   inBounds,
   isQualified,
+  isTeachingPeriod,
   isUnavailable,
   slotCount,
+  teachingPeriodsPerDay,
 } from '@/lib/domain/context';
 import { compareCandidates, consecutiveRunLength, score, type ScoreState } from '@/lib/domain/score';
 import { DEFAULT_WEIGHTS, dayName, slotKey } from '@/lib/domain/types';
@@ -32,12 +34,28 @@ const item = { classGroupId: 'c1', subjectId: 'math' };
 
 describe('context helpers', () => {
   it('enumerates slots in (day, period) order', () => {
-    expect(allSlots({ teachingDays: 2, periodsPerDay: 2 }).map(slotKey)).toEqual(['1:1', '1:2', '2:1', '2:2']);
-    expect(slotCount({ teachingDays: 2, periodsPerDay: 2 })).toBe(4);
+    const grid = { teachingDays: 2, periodsPerDay: 2, nonTeachingPeriods: [] };
+    expect(allSlots(grid).map(slotKey)).toEqual(['1:1', '1:2', '2:1', '2:2']);
+    expect(slotCount(grid)).toBe(4);
+  });
+
+  it('H8 -- omits non-teaching periods from the placeable slots and the capacity', () => {
+    const grid = { teachingDays: 2, periodsPerDay: 3, nonTeachingPeriods: [2] };
+    expect(allSlots(grid).map(slotKey)).toEqual(['1:1', '1:3', '2:1', '2:3']);
+    expect(slotCount(grid)).toBe(4);
+    expect(teachingPeriodsPerDay(grid)).toBe(2);
+    expect(isTeachingPeriod(grid, 2)).toBe(false);
+    expect(isTeachingPeriod(grid, 3)).toBe(true);
+  });
+
+  it('ignores duplicate or out-of-range break periods when counting capacity', () => {
+    const grid = { teachingDays: 1, periodsPerDay: 3, nonTeachingPeriods: [2, 2, 9] };
+    expect(teachingPeriodsPerDay(grid)).toBe(2);
+    expect(slotCount(grid)).toBe(2);
   });
 
   it('bounds-checks slots', () => {
-    const grid = { teachingDays: 2, periodsPerDay: 4 };
+    const grid = { teachingDays: 2, periodsPerDay: 4, nonTeachingPeriods: [] };
     expect(inBounds(grid, { day: 1, period: 1 })).toBe(true);
     expect(inBounds(grid, { day: 3, period: 1 })).toBe(false);
     expect(inBounds(grid, { day: 1, period: 0 })).toBe(false);

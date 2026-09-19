@@ -4,6 +4,9 @@ import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/db/client';
 import {
   dayIndexFor,
+  listSpecialDays,
+  loadSpecialDayContext,
+  toSpecialDayView,
   getDraftVersion,
   getPublishedVersion,
   getGridConfig,
@@ -21,7 +24,12 @@ import { validateTimetable } from '@/lib/domain/validate';
 import { allocate } from '@/lib/domain/allocate';
 import { solverLimits, solverWeights } from '@/lib/config';
 import { AppShell } from '@/components/shell/AppShell';
-import type { AppData } from '@/lib/view';
+import {
+  deriveSpecialDayPlan,
+  planToRequirements,
+  specialDayCapacity,
+} from '@/lib/domain/specialDay';
+import type { AppData, SpecialDayDetail } from '@/lib/view';
 
 /**
  * TDD 9.1 -- one route. The whole product is a single Server Component that
@@ -57,6 +65,8 @@ export default async function Page({
       getDraftVersion(),
     ]);
 
+  const specialDayRows = await listSpecialDays();
+
   const [absences, substitutions] = await Promise.all([
     prisma.absence.findMany({
       where: { date: new Date(`${date}T00:00:00.000Z`) },
@@ -84,10 +94,54 @@ export default async function Page({
         }).unplaced
       : [];
 
+  // Each special day is validated against its own one-day context: only the
+  // staff and classes taking part (lib/domain/specialDay.ts).
+  const weeklyPublished = (published?.assignments ?? []).map(toAssignmentView);
+  const specialDays: SpecialDayDetail[] = await Promise.all(
+    specialDayRows.map(async (row) => {
+      const day = toSpecialDayView(row);
+      const dayCtx = await loadSpecialDayContext(day);
+      const plan = deriveSpecialDayPlan(day, requirements, weeklyPublished, dayCtx);
+      const draftVersion = row.versions.find((v) => v.state === 'DRAFT');
+      const publishedVersion = row.versions.find((v) => v.state === 'PUBLISHED');
+      const current = draftVersion ?? publishedVersion;
+      const assignments = (current?.assignments ?? []).map(toAssignmentView);
+      const planRequirements = planToRequirements(plan);
+
+      return {
+        ...day,
+        capacity: specialDayCapacity(day),
+        plan,
+        draft: draftVersion
+          ? { versionId: draftVersion.id, assignments: draftVersion.assignments.map(toAssignmentView) }
+          : null,
+        published: publishedVersion
+          ? {
+              versionId: publishedVersion.id,
+              publishedAt: publishedVersion.publishedAt?.toISOString() ?? null,
+              assignments: publishedVersion.assignments.map(toAssignmentView),
+            }
+          : null,
+        violations: validateTimetable(assignments, dayCtx, planRequirements),
+        unplaced:
+          assignments.length > 0
+            ? allocate({
+                ctx: dayCtx,
+                requirements: planRequirements,
+                locked: assignments.map((a) => ({ ...a, locked: true })),
+                weights: solverWeights(),
+                limits: solverLimits(),
+              }).unplaced
+            : [],
+      };
+    }),
+  );
+
   const data: AppData = {
     grid: {
       teachingDays: config.teachingDays,
       periodsPerDay: config.periodsPerDay,
+      nonTeachingPeriods: config.nonTeachingPeriods,
       periodLabels: Array.isArray(config.periodLabels)
         ? (config.periodLabels as string[])
         : Array.from({ length: config.periodsPerDay }, (_, i) => `P${i + 1}`),
@@ -117,6 +171,7 @@ export default async function Page({
     dayForDate: dayIndexFor(date),
     absences: absences.map((a) => ({ ...toAbsenceView(a), teacherName: a.teacher.name, reason: a.reason })),
     substitutions,
+    specialDays,
   };
 
   return <AppShell data={data} params={params} userEmail={session.user.email ?? ''} />;

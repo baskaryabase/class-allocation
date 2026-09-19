@@ -118,7 +118,11 @@ export function RequirementMatrix({ data }: { data: AppData }) {
                             unstaffed && 'border-[var(--color-danger)] bg-red-50 text-[var(--color-danger)]',
                           )}
                           onBlur={(e) => {
-                            const next = Number(e.currentTarget.value);
+                            // Hold the element, not the event: React releases
+                            // currentTarget when the handler returns, and the
+                            // restore below runs after an await.
+                            const field = e.currentTarget;
+                            const next = Number(field.value);
                             if (next === value || Number.isNaN(next)) return;
                             void save
                               .call({
@@ -130,7 +134,7 @@ export function RequirementMatrix({ data }: { data: AppData }) {
                                 // The action rejects an over-subscription;
                                 // restore the previous value so the cell never
                                 // shows a number that was not saved.
-                                if (result === undefined) e.currentTarget.value = String(value);
+                                if (result === undefined) field.value = String(value);
                               });
                           }}
                         />

@@ -93,6 +93,7 @@ async function main() {
   await prisma.absence.deleteMany();
   await prisma.assignment.deleteMany();
   await prisma.timetableVersion.deleteMany();
+  await prisma.specialDay.deleteMany();
   await prisma.requirement.deleteMany();
   await prisma.unavailability.deleteMany();
   await prisma.teacherSubject.deleteMany();
@@ -109,7 +110,15 @@ async function main() {
       periodsPerDay: PERIODS_PER_DAY,
       periodLabels: Array.from({ length: PERIODS_PER_DAY }, (_, i) => `P${i + 1}`),
     },
-    update: { teachingDays: TEACHING_DAYS, periodsPerDay: PERIODS_PER_DAY },
+    // A reseed resets the whole grid, labels and breaks included: leaving
+    // stale state behind makes "seeded" mean different things on different
+    // machines.
+    update: {
+      teachingDays: TEACHING_DAYS,
+      periodsPerDay: PERIODS_PER_DAY,
+      periodLabels: Array.from({ length: PERIODS_PER_DAY }, (_, i) => `P${i + 1}`),
+      nonTeachingPeriods: [],
+    },
   });
 
   const email = process.env.ADMIN_EMAIL ?? 'admin@school.test';

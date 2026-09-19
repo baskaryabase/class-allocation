@@ -295,20 +295,66 @@ describe('backtracking', () => {
     };
   }
 
-  it('finds a placement the greedy pass misses by moving a blocker aside', () => {
-    const { ctx, requirements } = swappableSchool();
+  /**
+   * Three periods, two classes, three teachers of one subject each: a Latin
+   * square. Every order of the work items strands one cell, so no amount of
+   * re-ordering solves it -- the solver has to move one of the failing
+   * class's own periods aside and re-place it.
+   */
+  function latinSquareSchool() {
+    const ctx = buildContext({
+      grid: { teachingDays: 1, periodsPerDay: 4, nonTeachingPeriods: [3] },
+      teachers: [
+        teacher('ada', ['math'], { name: 'Ada' }),
+        teacher('clara', ['eng'], { name: 'Clara' }),
+        teacher('femi', ['bio'], { name: 'Femi' }),
+      ],
+      subjects: [
+        subject('math', { core: true }),
+        subject('eng', { core: true }),
+        subject('bio', { core: true }),
+      ],
+      classGroups: [classGroup('c9a', 9), classGroup('c9b', 9)],
+      unavailability: [],
+    });
+    const requirements = ['c9a', 'c9b'].flatMap((c) =>
+      ['eng', 'math', 'bio'].map((s) => requirement(c, s, 1)),
+    );
+    return { ctx, requirements };
+  }
 
-    const greedy = allocate(input({ ctx, requirements, limits: { maxBacktracks: 0, maxUnwind: 8 } }));
-    expect(greedy.stats.placed).toBe(3);
-    expect(greedy.unplaced).toHaveLength(1);
+  it('solves a case no ordering can, by moving the failing class\'s own period aside', () => {
+    const { ctx, requirements } = latinSquareSchool();
+
+    // Re-ordering alone cannot do it: with no backtrack budget the solver
+    // exhausts its orderings and still strands a cell.
+    const noSearch = allocate(input({ ctx, requirements, limits: { maxBacktracks: 0, maxUnwind: 8 } }));
+    expect(noSearch.stats.placed).toBe(5);
+    expect(noSearch.stats.attempts).toBeGreaterThan(1);
 
     const searched = allocate(input({ ctx, requirements }));
-    expect(searched.stats.placed).toBe(4);
+    expect(searched.stats.placed).toBe(6);
     expect(searched.unplaced).toEqual([]);
-    expect(searched.stats.backtracks).toBe(1);
+    expect(searched.stats.backtracks).toBeGreaterThan(0);
     expect(
       validateTimetable(searched.assignments, ctx, requirements).filter((v) => v.severity === 'ERROR'),
     ).toEqual([]);
+  });
+
+  it('finds a placement a single greedy pass misses', () => {
+    const { ctx, requirements } = swappableSchool();
+    const result = allocate(input({ ctx, requirements }));
+
+    expect(result.stats.placed).toBe(4);
+    expect(result.unplaced).toEqual([]);
+    expect(
+      validateTimetable(result.assignments, ctx, requirements).filter((v) => v.severity === 'ERROR'),
+    ).toEqual([]);
+  });
+
+  it('stops re-ordering once everything is placed', () => {
+    const { ctx, requirements } = tinySchool();
+    expect(allocate(input({ ctx, requirements })).stats.attempts).toBe(1);
   });
 
   it('declines a swap that would only move the problem to another class', () => {
@@ -486,5 +532,50 @@ describe('H7 — teacher class-group restriction', () => {
 
     expect(result.unplaced).toEqual([]);
     expect(result.assignments.filter((a) => a.classGroupId === 'tight')).toHaveLength(2);
+  });
+});
+
+describe('H8 — non-teaching periods', () => {
+  it('leaves break periods empty and places around them', () => {
+    const ctx = buildContext({
+      grid: { teachingDays: 2, periodsPerDay: 3, nonTeachingPeriods: [2] },
+      teachers: [teacher('t1', ['math'])],
+      subjects: [subject('math')],
+      classGroups: [classGroup('c1')],
+      unavailability: [],
+    });
+    const result = allocate(input({ ctx, requirements: [requirement('c1', 'math', 4)] }));
+
+    expect(result.assignments).toHaveLength(4);
+    expect(result.assignments.some((a) => a.period === 2)).toBe(false);
+    expect(result.unplaced).toEqual([]);
+  });
+
+  it('counts only teaching periods as capacity when reporting a full class', () => {
+    const ctx = buildContext({
+      grid: { teachingDays: 1, periodsPerDay: 4, nonTeachingPeriods: [2, 3] },
+      teachers: [teacher('t1', ['math'])],
+      subjects: [subject('math')],
+      classGroups: [classGroup('c1')],
+      unavailability: [],
+    });
+    const result = allocate(input({ ctx, requirements: [requirement('c1', 'math', 4)] }));
+
+    expect(result.assignments).toHaveLength(2); // periods 1 and 4 only
+    expect(result.unplaced[0]!.reason.code).toBe('NO_FREE_SLOT_FOR_CLASS');
+    expect(result.unplaced[0]!.periodsMissing).toBe(2);
+  });
+
+  it('reports a grid with no teaching periods at all', () => {
+    const ctx = buildContext({
+      grid: { teachingDays: 1, periodsPerDay: 2, nonTeachingPeriods: [1, 2] },
+      teachers: [teacher('t1', ['math'])],
+      subjects: [subject('math')],
+      classGroups: [classGroup('c1')],
+      unavailability: [],
+    });
+    const result = allocate(input({ ctx, requirements: [requirement('c1', 'math', 1)] }));
+    expect(result.assignments).toEqual([]);
+    expect(result.unplaced[0]!.reason.code).toBe('NO_FREE_SLOT_FOR_CLASS');
   });
 });
