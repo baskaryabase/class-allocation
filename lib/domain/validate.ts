@@ -71,6 +71,8 @@ export function validateTimetable(
       });
       continue;
     }
+    // A class-and-subject assignment for this class replaces H1 and H7 there.
+    if (ctx.classSubjectRules.get(a.teacherId)?.has(a.classGroupId)) continue;
     if (!teacher.subjectIds.includes(a.subjectId)) {
       violations.push({
         code: 'UNQUALIFIED',
@@ -85,7 +87,24 @@ export function validateTimetable(
   }
 
   // --- H7: the assigned teacher takes this class group ---------------------
+  // Teachers with class-and-subject assignments for a class are held to
+  // exactly those subjects there, instead of H1 and the allow-list.
   for (const a of grid) {
+    const rules = ctx.classSubjectRules.get(a.teacherId)?.get(a.classGroupId);
+    if (rules) {
+      if (!rules.has(a.subjectId)) {
+        violations.push({
+          code: 'NOT_ASSIGNED_TO_CLASS',
+          severity: 'ERROR',
+          message: `${teacherName(ctx, a.teacherId)} is not assigned to teach ${ctx.subjects.get(a.subjectId)?.name ?? a.subjectId} in ${className(ctx, a.classGroupId)}.`,
+          assignmentIds: [a.id],
+          teacherId: a.teacherId,
+          classGroupId: a.classGroupId,
+          slot: { day: a.day, period: a.period },
+        });
+      }
+      continue;
+    }
     const allowed = ctx.classesByTeacher.get(a.teacherId);
     if (!allowed || allowed.size === 0) continue; // unrestricted
     if (!allowed.has(a.classGroupId)) {

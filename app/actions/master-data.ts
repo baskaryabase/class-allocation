@@ -58,13 +58,15 @@ export const createTeacher = action('createTeacher', TeacherInput, async (input)
   const teacher = await prisma.teacher.create({
     data: {
       name: input.name,
+      shortName: input.shortName,
       email: input.email,
       maxPeriodsPerWeek: input.maxPeriodsPerWeek,
       active: input.active,
       subjects: { create: input.subjectIds.map((subjectId) => ({ subjectId })) },
       classGroups: { create: input.classGroupIds.map((classGroupId) => ({ classGroupId })) },
+      classSubjects: { create: input.classSubjects },
     },
-    include: { subjects: true, classGroups: true },
+    include: { subjects: true, classGroups: true, classSubjects: true },
   });
   revalidatePath('/');
   return teacher;
@@ -81,17 +83,20 @@ export const updateTeacher = action(
     const teacher = await prisma.$transaction(async (tx) => {
       await tx.teacherSubject.deleteMany({ where: { teacherId: input.id } });
       await tx.teacherClassGroup.deleteMany({ where: { teacherId: input.id } });
+      await tx.teacherClassSubject.deleteMany({ where: { teacherId: input.id } });
       return tx.teacher.update({
         where: { id: input.id },
         data: {
           name: input.name,
+          shortName: input.shortName,
           email: input.email,
           maxPeriodsPerWeek: input.maxPeriodsPerWeek,
           active: input.active,
           subjects: { create: input.subjectIds.map((subjectId) => ({ subjectId })) },
           classGroups: { create: input.classGroupIds.map((classGroupId) => ({ classGroupId })) },
+          classSubjects: { create: input.classSubjects },
         },
-        include: { subjects: true, classGroups: true },
+        include: { subjects: true, classGroups: true, classSubjects: true },
       });
     });
     revalidatePath('/');
@@ -104,7 +109,7 @@ export const deactivateTeacher = action('deactivateTeacher', IdOnly, async ({ id
   const teacher = await prisma.teacher.update({
     where: { id },
     data: { active: false },
-    include: { subjects: true, classGroups: true },
+    include: { subjects: true, classGroups: true, classSubjects: true },
   });
   revalidatePath('/');
   return teacher;

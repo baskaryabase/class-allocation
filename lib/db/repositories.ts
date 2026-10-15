@@ -37,7 +37,7 @@ export async function loadDomainContext(): Promise<DomainContext> {
   const [config, teachers, subjects, classGroups, unavailability] = await Promise.all([
     getGridConfig(),
     prisma.teacher.findMany({
-      include: { subjects: true, classGroups: true },
+      include: { subjects: true, classGroups: true, classSubjects: true },
       orderBy: { name: 'asc' },
     }),
     prisma.subject.findMany({ orderBy: { name: 'asc' } }),
@@ -62,19 +62,25 @@ export async function loadDomainContext(): Promise<DomainContext> {
 export const toTeacherView = (t: {
   id: string;
   name: string;
+  shortName?: string | null;
   email: string;
   maxPeriodsPerWeek: number;
   active: boolean;
   subjects: Array<{ subjectId: string }>;
   classGroups?: Array<{ classGroupId: string }>;
+  classSubjects?: Array<{ classGroupId: string; subjectId: string }>;
 }): TeacherView => ({
   id: t.id,
   name: t.name,
+  shortName: t.shortName ?? null,
   email: t.email,
   maxPeriodsPerWeek: t.maxPeriodsPerWeek,
   active: t.active,
   subjectIds: t.subjects.map((s) => s.subjectId).sort(),
   classGroupIds: (t.classGroups ?? []).map((c) => c.classGroupId).sort(),
+  classSubjects: (t.classSubjects ?? [])
+    .map((c) => ({ classGroupId: c.classGroupId, subjectId: c.subjectId }))
+    .sort((a, b) => (a.classGroupId + a.subjectId < b.classGroupId + b.subjectId ? -1 : 1)),
 });
 
 export const toSubjectView = (s: {
@@ -191,7 +197,7 @@ export const toSpecialDayView = (d: {
  */
 export async function loadSpecialDayContext(day: SpecialDayView) {
   const [teachers, subjects, classGroups, absences] = await Promise.all([
-    prisma.teacher.findMany({ include: { subjects: true, classGroups: true } }),
+    prisma.teacher.findMany({ include: { subjects: true, classGroups: true, classSubjects: true } }),
     prisma.subject.findMany({ orderBy: { name: 'asc' } }),
     prisma.classGroup.findMany({ orderBy: [{ gradeLevel: 'asc' }, { name: 'asc' }] }),
     prisma.absence.findMany({ where: { date: parseIsoDate(day.date) } }),

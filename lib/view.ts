@@ -13,6 +13,7 @@ import type {
   Unplaced,
   Violation,
 } from './domain/types';
+import { buildClassSubjectRules } from './domain/context';
 
 /**
  * The serialised payload the single Server Component route hands to the client
@@ -61,6 +62,7 @@ export function rebuildContext(data: AppData): DomainContext {
     qualifiedBySubject: buildQualified(data),
     unavailableByTeacher: buildUnavailable(data),
     classesByTeacher: buildClassRestrictions(data),
+    classSubjectRules: buildClassSubjectRules(data.teachers),
   };
 }
 

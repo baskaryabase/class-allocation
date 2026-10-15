@@ -89,11 +89,14 @@ export function rankSubstitutes(
     const weekly = weeklyLoad.get(teacher.id) ?? 0;
     if (weekly >= teacher.maxPeriodsPerWeek) continue;
 
-    const isQualified = qualified.has(teacher.id);
+    const classRules = ctx.classSubjectRules.get(teacher.id)?.get(assignment.classGroupId);
+    const isQualified = classRules ? classRules.has(assignment.subjectId) : qualified.has(teacher.id);
     // H7 is a preference here, not a filter: on the day, cover by someone
     // outside their usual classes beats no cover at all -- the same judgement
     // the design makes about qualification (7.6).
-    const assignedToClass = canTeachClass(ctx, teacher.id, assignment.classGroupId);
+    const assignedToClass = classRules
+      ? classRules.has(assignment.subjectId)
+      : canTeachClass(ctx, teacher.id, assignment.classGroupId);
     const loadThatDay = dayLoad.get(teacher.id) ?? 0;
     const alreadyTeachesClass = teachesClass.get(teacher.id)?.has(assignment.classGroupId) ?? false;
     const adjacent = isAdjacent(occupied.get(teacher.id), slot);

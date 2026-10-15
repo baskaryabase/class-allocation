@@ -787,3 +787,56 @@ describe('S6 — double periods aligned to the bell pairs', () => {
     if (p1 && p2) expect(p1.teacherId).toBe(p2.teacherId);
   });
 });
+
+describe('class-and-subject assignments', () => {
+  /** A maths specialist who also takes Tamil in c6 only. */
+  function school() {
+    return buildContext({
+      grid: { teachingDays: 2, periodsPerDay: 4 },
+      teachers: [
+        teacher('rani', ['math'], {
+          name: 'Rani',
+          classSubjects: [{ classGroupId: 'c6', subjectId: 'tamil' }],
+        }),
+      ],
+      subjects: [subject('math'), subject('tamil')],
+      classGroups: [classGroup('c6', 6), classGroup('c7', 7)],
+      unavailability: [],
+    });
+  }
+
+  it('lets a specialist take a subject they are not qualified for in the assigned class', () => {
+    const ctx = school();
+    const result = allocate(input({ ctx, requirements: [requirement('c6', 'tamil', 2)] }));
+    expect(result.unplaced).toEqual([]);
+    expect(result.assignments.every((a) => a.teacherId === 'rani')).toBe(true);
+  });
+
+  it('does not offer that subject in other classes', () => {
+    const ctx = school();
+    const result = allocate(input({ ctx, requirements: [requirement('c7', 'tamil', 1)] }));
+    expect(result.assignments).toEqual([]);
+    expect(result.unplaced[0]?.reason.code).toBe('NO_QUALIFIED_TEACHER');
+  });
+
+  it('confines the teacher to the listed subjects in a class that has assignments', () => {
+    const ctx = school();
+    // Rani is qualified for maths, but c6 is governed by her assignments.
+    const result = allocate(input({ ctx, requirements: [requirement('c6', 'math', 1)] }));
+    expect(result.assignments).toEqual([]);
+    expect(result.unplaced[0]?.reason.code).toBe('NO_TEACHER_FOR_CLASS');
+    // Elsewhere her qualification still applies.
+    const other = allocate(input({ ctx, requirements: [requirement('c7', 'math', 2)] }));
+    expect(other.unplaced).toEqual([]);
+  });
+
+  it('is enforced by the validator, in both directions', () => {
+    const ctx = school();
+    const ok = { id: 'a', classGroupId: 'c6', subjectId: 'tamil', teacherId: 'rani', day: 1, period: 1, locked: false };
+    expect(validateTimetable([ok], ctx).filter((v) => v.severity === 'ERROR')).toEqual([]);
+    const bad = { ...ok, id: 'b', subjectId: 'math', period: 2 };
+    expect(validateTimetable([bad], ctx).map((v) => v.code)).toContain('NOT_ASSIGNED_TO_CLASS');
+    const elsewhere = { ...ok, id: 'c', classGroupId: 'c7', period: 3 };
+    expect(validateTimetable([elsewhere], ctx).map((v) => v.code)).toContain('UNQUALIFIED');
+  });
+});

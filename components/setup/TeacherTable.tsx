@@ -33,10 +33,15 @@ export function TeacherTable({ data }: { data: AppData }) {
     const input = {
       ...(id ? { id } : {}),
       name: String(formData.get('name') ?? ''),
+      shortName: String(formData.get('shortName') ?? ''),
       email: String(formData.get('email') ?? ''),
       maxPeriodsPerWeek: Number(formData.get('maxPeriodsPerWeek') ?? 30),
       active: formData.get('active') === 'on',
       subjectIds: formData.getAll('subjectIds').map(String),
+      classSubjects: formData.getAll('classSubject').map((v) => {
+        const [classGroupId, subjectId] = String(v).split('|');
+        return { classGroupId, subjectId };
+      }),
       classGroupIds:
         formData.get('classScope') === 'all' ? [] : formData.getAll('classGroupIds').map(String),
     };
@@ -105,6 +110,7 @@ export function TeacherTable({ data }: { data: AppData }) {
                     <td className="px-4 py-2">
                       <span className="flex items-center gap-2">
                         {t.name}
+                        {t.shortName && <Badge tone="brand">{t.shortName}</Badge>}
                         {!t.active && <Badge>inactive</Badge>}
                       </span>
                       <span className="block text-xs text-[var(--color-muted)]">{t.email}</span>
@@ -121,6 +127,16 @@ export function TeacherTable({ data }: { data: AppData }) {
                       </span>
                     </td>
                     <td className="px-2 py-2">
+                      {(t.classSubjects ?? []).length > 0 && (
+                        <span className="mb-1 flex flex-wrap gap-1">
+                          {(t.classSubjects ?? []).map((p) => (
+                            <Badge key={`${p.classGroupId}|${p.subjectId}`}>
+                              {data.subjects.find((s) => s.id === p.subjectId)?.code ?? p.subjectId} ·{' '}
+                              {data.classGroups.find((c) => c.id === p.classGroupId)?.name ?? p.classGroupId}
+                            </Badge>
+                          ))}
+                        </span>
+                      )}
                       {t.classGroupIds.length === 0 ? (
                         <span className="text-[var(--color-muted)]">Any class</span>
                       ) : (
@@ -219,6 +235,19 @@ function TeacherForm({
   onSubmit: (formData: FormData) => void;
 }) {
   const [restricted, setRestricted] = React.useState((teacher?.classGroupIds.length ?? 0) > 0);
+  const [pairs, setPairs] = React.useState<Array<{ classGroupId: string; subjectId: string }>>(
+    teacher?.classSubjects ?? [],
+  );
+  const [pairClass, setPairClass] = React.useState(classGroups[0]?.id ?? '');
+  const [pairSubject, setPairSubject] = React.useState(subjects[0]?.id ?? '');
+  const addPair = () => {
+    if (!pairClass || !pairSubject) return;
+    setPairs((cur) =>
+      cur.some((p) => p.classGroupId === pairClass && p.subjectId === pairSubject)
+        ? cur
+        : [...cur, { classGroupId: pairClass, subjectId: pairSubject }],
+    );
+  };
 
   return (
     <form
@@ -233,6 +262,10 @@ function TeacherForm({
           Name
           <Input name="name" defaultValue={teacher?.name} required aria-invalid={!!errors.name} />
           {errors.name && <span className="text-[var(--color-danger)]">{errors.name[0]}</span>}
+        </label>
+        <label className="w-24 text-xs text-[var(--color-muted)]">
+          Short name
+          <Input name="shortName" defaultValue={teacher?.shortName ?? ''} maxLength={12} placeholder="SG" />
         </label>
         <label className="flex-1 min-w-48 text-xs text-[var(--color-muted)]">
           Email
@@ -320,6 +353,79 @@ function TeacherForm({
             Leaving this on “any class group” stores no restriction, so the solver may give this teacher
             any class they are qualified for.
           </p>
+        </div>
+      </fieldset>
+
+      <fieldset className="rounded-md border border-[var(--color-line)] px-3 py-2">
+        <legend className="px-1 text-xs font-medium text-[var(--color-muted)]">
+          Class-specific subjects
+        </legend>
+        <div className="space-y-2">
+          <p className="text-xs text-slate-400">
+            Give this teacher a subject in one class, whatever they are qualified for. For a class listed
+            here they take exactly these subjects and nothing else, so a maths specialist can take Tamil in
+            6-A without being offered Tamil anywhere else.
+          </p>
+          {pairs.map((p) => (
+            <input key={`${p.classGroupId}|${p.subjectId}`} type="hidden" name="classSubject" value={`${p.classGroupId}|${p.subjectId}`} />
+          ))}
+          {pairs.length > 0 && (
+            <ul className="flex flex-wrap gap-1.5">
+              {pairs.map((p) => (
+                <li key={`${p.classGroupId}|${p.subjectId}`}>
+                  <Badge tone="brand">
+                    {subjects.find((s) => s.id === p.subjectId)?.name ?? p.subjectId} ·{' '}
+                    {classGroups.find((c) => c.id === p.classGroupId)?.name ?? p.classGroupId}
+                    <button
+                      type="button"
+                      className="ml-1.5 text-slate-500 hover:text-slate-900"
+                      aria-label={`Remove ${subjects.find((s) => s.id === p.subjectId)?.name} in ${classGroups.find((c) => c.id === p.classGroupId)?.name}`}
+                      onClick={() =>
+                        setPairs((cur) =>
+                          cur.filter((q) => !(q.classGroupId === p.classGroupId && q.subjectId === p.subjectId)),
+                        )
+                      }
+                    >
+                      ×
+                    </button>
+                  </Badge>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="text-xs text-[var(--color-muted)]">
+              Class
+              <select
+                className="mt-0.5 block rounded-md border border-[var(--color-line)] bg-white px-2 py-1.5 text-sm"
+                value={pairClass}
+                onChange={(e) => setPairClass(e.target.value)}
+              >
+                {classGroups.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs text-[var(--color-muted)]">
+              Subject
+              <select
+                className="mt-0.5 block rounded-md border border-[var(--color-line)] bg-white px-2 py-1.5 text-sm"
+                value={pairSubject}
+                onChange={(e) => setPairSubject(e.target.value)}
+              >
+                {subjects.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Button type="button" size="sm" variant="ghost" onClick={addPair}>
+              Add assignment
+            </Button>
+          </div>
         </div>
       </fieldset>
 

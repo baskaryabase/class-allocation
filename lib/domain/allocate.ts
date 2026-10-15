@@ -1,4 +1,4 @@
-import { allSlots, canTeachClass, inBounds } from './context';
+import { allSlots, eligibleFor, inBounds } from './context';
 import {
   type Candidate,
   type ScoreState,
@@ -276,9 +276,7 @@ function orderItems(
     // Eligible for this class, not merely qualified: a subject with many
     // teachers but only one allowed to take this class is the constrained
     // case, and must be ordered as such (H7).
-    const teachers = [...(ctx.qualifiedBySubject.get(item.subjectId) ?? [])].filter((id) =>
-      canTeachClass(ctx, id, item.classGroupId),
-    ).length;
+    const teachers = eligibleFor(ctx, item.subjectId, item.classGroupId).length;
     const occupied = occupiedByClass.get(item.classGroupId);
     const free = occupied ? slots.filter((s) => !occupied.has(slotKey(s))).length : slots.length;
     return { item, size: teachers * free };
@@ -315,22 +313,19 @@ function generateCandidates(
   slots: Slot[],
   forbidden: Set<string> | undefined,
 ): Candidate[] {
-  const qualified = ctx.qualifiedBySubject.get(item.subjectId);
-  if (!qualified || qualified.size === 0) return [];
+  const teacherIds = eligibleFor(ctx, item.subjectId, item.classGroupId); // H1, H7, class-subject
+  if (teacherIds.length === 0) return [];
 
   const classOccupied = occupiedByClass.get(item.classGroupId);
   const freeSlots = slots.filter((s) => !classOccupied?.has(slotKey(s)));
   if (freeSlots.length === 0) return [];
   const dailyCap = ctx.grid.maxPeriodsPerDay ?? null;
 
-  // Deterministic teacher order regardless of Set insertion order (NFR-3).
-  const teacherIds = [...qualified].sort();
   const out: Candidate[] = [];
 
   for (const teacherId of teacherIds) {
     const teacher = ctx.teachers.get(teacherId);
-    if (!teacher || !teacher.active) continue; // H1
-    if (!canTeachClass(ctx, teacherId, item.classGroupId)) continue; // H7
+    if (!teacher || !teacher.active) continue;
     const load = state.loadByTeacher.get(teacherId) ?? 0;
     if (load >= teacher.maxPeriodsPerWeek) continue; // H5
     const unavailable = ctx.unavailableByTeacher.get(teacherId);
@@ -476,8 +471,8 @@ function backjump(
   maxUnwind: number,
   placedAssignments: AssignmentView[],
 ): number {
-  const qualified = ctx.qualifiedBySubject.get(item.subjectId);
-  if (!qualified || qualified.size === 0) return 0;
+  const usable = eligibleFor(ctx, item.subjectId, item.classGroupId); // H1, H7, class-subject
+  if (usable.length === 0) return 0;
 
   const classOccupied = occupiedByClass.get(item.classGroupId);
   const wantedSlots = new Set(
@@ -487,11 +482,6 @@ function backjump(
   // A blocker is a placement of a qualified teacher sitting in a slot this
   // class could use, where the teacher is not declared unavailable -- freeing
   // an unavailable slot would not help.
-  /** Teachers who could take this item at all, ignoring current occupancy. */
-  const usable = [...qualified].filter(
-    (id) => ctx.teachers.get(id)?.active && canTeachClass(ctx, id, item.classGroupId), // H1, H7
-  );
-
   const blockers = history
     .map((placement, index) => ({ placement, index }))
     .filter(({ placement }) => {
@@ -634,17 +624,15 @@ export function diagnose(
   occupiedByClass: Map<string, Set<string>>,
   slots: Slot[],
 ): UnplacedReason {
-  const allQualified = [...(ctx.qualifiedBySubject.get(item.subjectId) ?? [])]
-    .filter((id) => ctx.teachers.get(id)?.active)
-    .sort();
-
-  if (allQualified.length === 0) return { code: 'NO_QUALIFIED_TEACHER', subjectId: item.subjectId };
-
-  // H7 -- qualified teachers exist, but none of them takes this class group.
-  // A different problem from "nobody can teach the subject", and fixed in a
-  // different place, so it gets its own code.
-  const qualified = allQualified.filter((id) => canTeachClass(ctx, id, item.classGroupId));
+  const qualified = eligibleFor(ctx, item.subjectId, item.classGroupId);
   if (qualified.length === 0) {
+    const anyQualified = [...(ctx.qualifiedBySubject.get(item.subjectId) ?? [])].some(
+      (id) => ctx.teachers.get(id)?.active,
+    );
+    if (!anyQualified) return { code: 'NO_QUALIFIED_TEACHER', subjectId: item.subjectId };
+    // H7 -- qualified teachers exist, but none of them takes this class group.
+    // A different problem from "nobody can teach the subject", and fixed in a
+    // different place, so it gets its own code.
     return { code: 'NO_TEACHER_FOR_CLASS', subjectId: item.subjectId, classGroupId: item.classGroupId };
   }
 
@@ -749,7 +737,7 @@ export function renderUnplacedReason(
     case 'NO_QUALIFIED_TEACHER':
       return `No active teacher is qualified to teach ${subject}. Add ${subject} to a teacher's qualifications.`;
     case 'NO_TEACHER_FOR_CLASS':
-      return `Teachers are qualified for ${subject}, but none of them is assigned to ${className}. Add ${className} to a qualified teacher's class groups.`;
+      return `Teachers are qualified for ${subject}, but none of them is assigned to ${className}. Add ${className} to a qualified teacher's class groups, or give a teacher ${subject} in ${className} under class-subject assignments.`;
     case 'ALL_QUALIFIED_UNAVAILABLE':
       return `Every teacher qualified for ${subject} (${names(reason.teacherIds)}) is unavailable or already booked in all of ${className}'s free slots.`;
     case 'ALL_QUALIFIED_AT_CAPACITY':

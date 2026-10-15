@@ -13,6 +13,8 @@ export const slotKey = (s: Slot): string => `${s.day}:${s.period}`;
 export type TeacherView = {
   id: string;
   name: string;
+  /** Printed initials, e.g. "SG". Display-only; the solver never reads it. */
+  shortName?: string | null;
   email: string;
   maxPeriodsPerWeek: number;
   active: boolean;
@@ -25,6 +27,13 @@ export type TeacherView = {
    * unavailability, so a teacher who takes anyone stores nothing.
    */
   classGroupIds: string[];
+  /**
+   * Class-and-subject assignments. Where a teacher has any entry for a class,
+   * those entries are exactly the subjects they take there -- qualifications
+   * and the H7 allow-list do not apply to that class. Lets a maths specialist
+   * take Tamil in one class without being offered Tamil everywhere.
+   */
+  classSubjects?: Array<{ classGroupId: string; subjectId: string }>;
 };
 
 export type SubjectView = {
@@ -97,6 +106,8 @@ export type DomainContext = {
    * from this map, or mapped to an empty set, is unrestricted (H7).
    */
   classesByTeacher: Map<string, Set<string>>;
+  /** teacherId -> classGroupId -> subjectIds the teacher takes there. */
+  classSubjectRules: Map<string, Map<string, Set<string>>>;
 };
 
 export type SoftWeights = {

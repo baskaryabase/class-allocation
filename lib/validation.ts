@@ -16,12 +16,21 @@ export const SubjectInput = z.object({
 export const TeacherInput = z.object({
   id: id.optional(),
   name: z.string().trim().min(1, 'Name is required').max(120),
+  shortName: z.string().trim().max(12).nullish().transform((v) => (v ? v.toUpperCase() : null)),
   email: z.string().trim().email('A valid email is required').toLowerCase(),
   maxPeriodsPerWeek: z.coerce.number().int().min(1, 'At least one period').max(80),
   active: z.boolean().default(true),
   subjectIds: z.array(id).default([]),
   /** H7. Empty means no restriction -- the teacher can take any class group. */
   classGroupIds: z.array(id).default([]),
+  /**
+   * Class-and-subject assignments: for any class listed here the teacher
+   * takes exactly these subjects, whatever their qualifications.
+   */
+  classSubjects: z
+    .array(z.object({ classGroupId: id, subjectId: id }))
+    .default([])
+    .transform((rows) => [...new Map(rows.map((r) => [`${r.classGroupId}|${r.subjectId}`, r])).values()]),
 });
 
 export const ClassGroupInput = z.object({

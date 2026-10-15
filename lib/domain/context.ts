@@ -48,6 +48,8 @@ export function buildContext(input: BuildContextInput): DomainContext {
     if (t.classGroupIds.length > 0) classesByTeacher.set(t.id, new Set(t.classGroupIds));
   }
 
+  const classSubjectRules = buildClassSubjectRules(input.teachers);
+
   const unavailableByTeacher = new Map<string, Set<string>>();
   for (const u of input.unavailability) {
     let set = unavailableByTeacher.get(u.teacherId);
@@ -71,7 +73,24 @@ export function buildContext(input: BuildContextInput): DomainContext {
     qualifiedBySubject,
     unavailableByTeacher,
     classesByTeacher,
+    classSubjectRules,
   };
+}
+
+export function buildClassSubjectRules(
+  teachers: Array<Pick<TeacherView, 'id' | 'classSubjects'>>,
+): Map<string, Map<string, Set<string>>> {
+  const out = new Map<string, Map<string, Set<string>>>();
+  for (const t of teachers) {
+    for (const { classGroupId, subjectId } of t.classSubjects ?? []) {
+      let byClass = out.get(t.id);
+      if (!byClass) out.set(t.id, (byClass = new Map()));
+      let subjects = byClass.get(classGroupId);
+      if (!subjects) byClass.set(classGroupId, (subjects = new Set()));
+      subjects.add(subjectId);
+    }
+  }
+  return out;
 }
 
 /**
@@ -131,15 +150,45 @@ export function canTeachClass(ctx: DomainContext, teacherId: string, classGroupI
   return !allowed || allowed.size === 0 || allowed.has(classGroupId);
 }
 
-/** Active teachers qualified for the subject AND allowed to take the class. */
+/**
+ * May this teacher take this subject in this class group?
+ *
+ * Where the teacher has class-and-subject assignments for the class, those
+ * decide: exactly the listed subjects, ignoring qualifications and the H7
+ * allow-list. Elsewhere it is H1 (qualified) and H7 (class allowed).
+ */
+export function canTeach(
+  ctx: DomainContext,
+  teacherId: string,
+  classGroupId: string,
+  subjectId: string,
+): boolean {
+  const rules = ctx.classSubjectRules.get(teacherId)?.get(classGroupId);
+  if (rules) return rules.has(subjectId);
+  return isQualified(ctx, teacherId, subjectId) && canTeachClass(ctx, teacherId, classGroupId);
+}
+
+const eligibleCache = new WeakMap<DomainContext, Map<string, string[]>>();
+
+/** Active teachers who may take the subject in the class (see canTeach), sorted. */
 export function eligibleFor(
   ctx: DomainContext,
   subjectId: string,
   classGroupId: string,
 ): string[] {
-  return [...(ctx.qualifiedBySubject.get(subjectId) ?? [])]
-    .filter((id) => ctx.teachers.get(id)?.active && canTeachClass(ctx, id, classGroupId))
+  let cache = eligibleCache.get(ctx);
+  if (!cache) eligibleCache.set(ctx, (cache = new Map()));
+  const key = `${classGroupId}\u0000${subjectId}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const ids = new Set<string>();
+  for (const id of ctx.qualifiedBySubject.get(subjectId) ?? []) ids.add(id);
+  for (const [id, byClass] of ctx.classSubjectRules) if (byClass.get(classGroupId)?.has(subjectId)) ids.add(id);
+  const out = [...ids]
+    .filter((id) => ctx.teachers.get(id)?.active && canTeach(ctx, id, classGroupId, subjectId))
     .sort();
+  cache.set(key, out);
+  return out;
 }
 
 /**

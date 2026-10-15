@@ -55,7 +55,7 @@ export default async function Page({
       loadDomainContext(),
       listRequirements(),
       prisma.teacher.findMany({
-        include: { subjects: true, classGroups: true },
+        include: { subjects: true, classGroups: true, classSubjects: true },
         orderBy: { name: 'asc' },
       }),
       prisma.subject.findMany({ orderBy: { name: 'asc' } }),

@@ -148,6 +148,21 @@ be given any class. Each teacher now carries an allow-list of class groups.
 - The solver's failure diagnosis distinguishes `NO_TEACHER_FOR_CLASS`
   ("teachers are qualified, none of them takes this class") from
   `NO_QUALIFIED_TEACHER` — different problems, fixed in different places.
+
+### Class-specific subjects
+
+Qualification plus the class allow-list cannot say "Rani is a maths specialist
+but takes Tamil in 6-A". **Setup → Teachers → Edit → Class-specific subjects**
+records `(teacher, class, subject)` assignments (`TeacherClassSubject`).
+
+- For a class where a teacher has any assignment, those subjects are **exactly**
+  what they take there: qualifications and the H7 list no longer apply to that
+  class, so the specialist is not also offered their own subject in it.
+- For every other class nothing changes (H1 and H7 as before).
+- One rule, `canTeach` in `lib/domain/context.ts`, is shared by the solver,
+  the requirement matrix and substitute ranking; the validator re-implements
+  it independently and reports a mismatch as `NOT_ASSIGNED_TO_CLASS` (or
+  `UNQUALIFIED` outside an assigned class).
 - **In substitute cover it ranks rather than filters.** An out-of-scope
   teacher still appears among the candidates, below the eligible ones and
   labelled, on the same reasoning §7.6 applies to qualification: on the day,

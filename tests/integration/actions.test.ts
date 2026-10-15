@@ -434,6 +434,30 @@ describeDb('Server Actions against a real database', () => {
   });
 
   describe('H7 — teacher class-group restriction', () => {
+    it('persists class-and-subject assignments, replaces them, and drops duplicates', async () => {
+      const save = (classSubjects: Array<{ classGroupId: string; subjectId: string }>) =>
+        updateTeacher({
+          id: school.ada.id,
+          name: 'Ada',
+          email: 'ada@school.test',
+          maxPeriodsPerWeek: 6,
+          active: true,
+          subjectIds: [school.math.id],
+          classGroupIds: [],
+          classSubjects,
+        });
+      const pair = { classGroupId: school.c1.id, subjectId: school.eng.id };
+
+      unwrap(await save([pair, pair]));
+      let rows = await prisma.teacherClassSubject.findMany({ where: { teacherId: school.ada.id } });
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject(pair);
+
+      unwrap(await save([]));
+      rows = await prisma.teacherClassSubject.findMany({ where: { teacherId: school.ada.id } });
+      expect(rows).toEqual([]);
+    });
+
     it('persists an allow-list and reads it back', async () => {
       unwrap(
         await updateTeacher({

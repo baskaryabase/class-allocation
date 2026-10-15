@@ -50,6 +50,7 @@ model Subject {
   colorHex     String           @default("#64748b")
   core         Boolean          @default(false) // soft constraint S5
   teachers     TeacherSubject[]
+  classTeachers TeacherClassSubject[]
   requirements Requirement[]
   assignments  Assignment[]
 }
@@ -57,6 +58,8 @@ model Subject {
 model Teacher {
   id                String              @id @default(cuid())
   name              String
+  // Initials as printed on the school timetable (e.g. "SG"); display only.
+  shortName         String?
   email             String              @unique
   maxPeriodsPerWeek Int                 @default(30)
   active            Boolean             @default(true)
@@ -65,6 +68,9 @@ model Teacher {
   // restriction is the exception, so a teacher who takes anyone stores no
   // rows, exactly as with Unavailability (see 6.3).
   classGroups       TeacherClassGroup[]
+  // Class-and-subject assignments: this teacher takes this subject in this
+  // class, whatever their qualifications. See lib/domain/context.ts canTeach.
+  classSubjects     TeacherClassSubject[]
   unavailability    Unavailability[]
   assignments       Assignment[]
   absences          Absence[]
@@ -73,6 +79,18 @@ model Teacher {
   classTeacherOf    ClassGroup[]        @relation("ClassTeacher")
 
   @@index([active])
+}
+
+model TeacherClassSubject {
+  teacherId    String
+  classGroupId String
+  subjectId    String
+  teacher      Teacher    @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  classGroup   ClassGroup @relation(fields: [classGroupId], references: [id], onDelete: Cascade)
+  subject      Subject    @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@id([teacherId, classGroupId, subjectId])
+  @@index([classGroupId, subjectId])
 }
 
 model TeacherSubject {
@@ -98,6 +116,7 @@ model ClassGroup {
   requirements   Requirement[]
   assignments    Assignment[]
   teachers       TeacherClassGroup[]
+  subjectTeachers TeacherClassSubject[]
   specialDays    SpecialDayClassGroup[]
 
   @@index([gradeLevel])
