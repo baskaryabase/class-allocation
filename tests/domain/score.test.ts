@@ -7,6 +7,7 @@ import {
   inBounds,
   isQualified,
   isTeachingPeriod,
+  pairPartner,
   isUnavailable,
   slotCount,
   teachingPeriodsPerDay,
@@ -28,6 +29,8 @@ const emptyState = (): ScoreState => ({
   teacherOfClassSubject: new Map(),
   subjectOnDayForClass: new Map(),
   occupiedByTeacher: new Map(),
+  loadByTeacherDay: new Map(),
+  classSubjectPeriods: new Map(),
 });
 
 const item = { classGroupId: 'c1', subjectId: 'math' };
@@ -214,5 +217,31 @@ describe('compareCandidates', () => {
     expect(compareCandidates(at('t1', 1, 1), at('t1', 2, 1), 5, 5)).toBeLessThan(0);
     expect(compareCandidates(at('t1', 1, 1), at('t1', 1, 2), 5, 5)).toBeLessThan(0);
     expect(compareCandidates(at('t1', 1, 1), at('t1', 1, 1), 5, 5)).toBe(0);
+  });
+});
+
+
+describe('pairPartner', () => {
+  const grid = { teachingDays: 5, periodsPerDay: 8, nonTeachingPeriods: [] as number[] };
+  it('pairs 1-2, 3-4, 5-6 and 7-8 in both directions', () => {
+    expect([1, 2, 3, 4, 5, 6, 7, 8].map((p) => pairPartner(grid, p))).toEqual([2, 1, 4, 3, 6, 5, 8, 7]);
+  });
+  it('has no partner off the grid or across a break', () => {
+    expect(pairPartner({ ...grid, periodsPerDay: 7 }, 7)).toBeNull();
+    expect(pairPartner({ ...grid, nonTeachingPeriods: [4] }, 3)).toBeNull();
+  });
+  it('rewards completing a pair with the same teacher only (S6)', () => {
+    const c = buildContext({
+      grid, teachers: [teacher('t1', ['math']), teacher('t2', ['math'])],
+      subjects: [subject('math')], classGroups: [classGroup('c1')], unavailability: [],
+    });
+    const state = emptyState();
+    state.classSubjectPeriods.set('c1|1|math', new Map([[1, 't1']]));
+    const it = { classGroupId: 'c1', subjectId: 'math' };
+    const same = score({ teacherId: 't1', slot: { day: 1, period: 2 } }, it, state, c, DEFAULT_WEIGHTS);
+    const other = score({ teacherId: 't2', slot: { day: 1, period: 2 } }, it, state, c, DEFAULT_WEIGHTS);
+    const across = score({ teacherId: 't1', slot: { day: 1, period: 3 } }, it, state, c, DEFAULT_WEIGHTS);
+    expect(same - across).toBeGreaterThanOrEqual(DEFAULT_WEIGHTS.pair - DEFAULT_WEIGHTS.consecutive - 5);
+    expect(same).toBeGreaterThan(other);
   });
 });

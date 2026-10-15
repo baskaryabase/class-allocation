@@ -53,6 +53,7 @@ export function rebuildContext(data: AppData): DomainContext {
       teachingDays: data.grid.teachingDays,
       periodsPerDay: data.grid.periodsPerDay,
       nonTeachingPeriods: data.grid.nonTeachingPeriods,
+      maxPeriodsPerDay: data.grid.maxPeriodsPerDay ?? null,
     },
     teachers: new Map(data.teachers.map((t) => [t.id, t])),
     subjects: new Map(data.subjects.map((s) => [s.id, s])),

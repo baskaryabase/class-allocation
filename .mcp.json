@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "jira": {
+      "command": "docker",
+      "args": [
+        "run", "-i", "--rm",
+        "-e", "JIRA_URL",
+        "-e", "JIRA_USERNAME",
+        "-e", "JIRA_API_TOKEN",
+        "ghcr.io/sooperset/mcp-atlassian:latest"
+      ],
+      "env": {
+        "JIRA_URL": "https://unity.atlassian.net",
+        "JIRA_USERNAME": "baskar.manickaraj@unity3d.com",
+        "JIRA_API_TOKEN": "${JIRA_MCP_TOKEN}"
+      }
+    }
+  }
+}

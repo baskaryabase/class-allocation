@@ -6,6 +6,7 @@ import {
   classSubjectKey,
   compareCandidates,
   score,
+  teacherDayKey,
 } from './score';
 import {
   DEFAULT_WEIGHTS,
@@ -52,12 +53,37 @@ type Placement = {
  * orders. Re-running under a different tie-break is far simpler, and far
  * cheaper here, than a deeper search, and best-of keeps it monotonic.
  */
-const ORDERINGS: ReadonlyArray<{ classes: 1 | -1; subjects: 1 | -1 }> = [
-  { classes: 1, subjects: 1 },
-  { classes: -1, subjects: 1 },
-  { classes: 1, subjects: -1 },
-  { classes: -1, subjects: -1 },
+type Ordering = { classes: 1 | -1; subjects: 1 | -1; seed: number };
+
+const ORDERINGS: ReadonlyArray<Ordering> = [
+  { classes: 1, subjects: 1, seed: 0 },
+  { classes: -1, subjects: 1, seed: 0 },
+  { classes: 1, subjects: -1, seed: 0 },
+  { classes: -1, subjects: -1, seed: 0 },
+  // Seeded shuffles of the tie-break. When many items share a domain size --
+  // every single-subject teacher's classes do -- name order is an accident,
+  // and a different accident is often all a stuck instance needs. Seeds are
+  // fixed, so every run is still identical (NFR-3).
+  ...[1, 2, 3, 4, 5, 6, 7, 8].map((seed): Ordering => ({ classes: 1, subjects: 1, seed })),
 ];
+
+/**
+ * Work budget for restarts, in work items summed over attempts. Fixed rather
+ * than time-based: a clock would make the result depend on the machine
+ * (NFR-3), and it keeps a hard instance at the 50 x 30 target scale inside
+ * the 2 s budget (NFR-1).
+ */
+const RESTART_WORK_BUDGET = 8000;
+
+/** FNV-1a over `seed:key` -- a deterministic stand-in for a random tie-break. */
+function mix(key: string, seed: number): number {
+  let h = 2166136261 ^ seed;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
 
 export function allocate(input: AllocationInput): AllocationResult {
   const started = Date.now();
@@ -65,10 +91,18 @@ export function allocate(input: AllocationInput): AllocationResult {
 
   let best = allocateOnce(input, ORDERINGS[0]!);
   let attempts = 1;
+  const maxAttempts = Math.max(
+    4,
+    Math.min(ORDERINGS.length, Math.floor(RESTART_WORK_BUDGET / Math.max(1, best.stats.workItems))),
+  );
 
   // Only worth re-ordering if something was left out; a complete timetable
   // cannot be improved on.
-  for (let i = 1; i < ORDERINGS.length && best.stats.placed + input.locked.length < required; i++) {
+  for (
+    let i = 1;
+    i < maxAttempts && best.stats.placed + input.locked.length < required;
+    i++
+  ) {
     const candidate = allocateOnce(input, ORDERINGS[i]!);
     attempts++;
     if (candidate.stats.placed > best.stats.placed) best = candidate;
@@ -80,7 +114,7 @@ export function allocate(input: AllocationInput): AllocationResult {
   };
 }
 
-function allocateOnce(input: AllocationInput, ordering: (typeof ORDERINGS)[number]): AllocationResult {
+function allocateOnce(input: AllocationInput, ordering: Ordering): AllocationResult {
   const started = Date.now();
   const { ctx, requirements, locked, weights, limits } = input;
 
@@ -89,6 +123,8 @@ function allocateOnce(input: AllocationInput, ordering: (typeof ORDERINGS)[numbe
     teacherOfClassSubject: new Map(),
     subjectOnDayForClass: new Map(),
     occupiedByTeacher: new Map(),
+    loadByTeacherDay: new Map(),
+    classSubjectPeriods: new Map(),
   };
   /** classGroupId -> Set of "day:period" occupied. */
   const occupiedByClass = new Map<string, Set<string>>();
@@ -161,7 +197,11 @@ function allocateOnce(input: AllocationInput, ordering: (typeof ORDERINGS)[numbe
       // create a candidate, and unwinding would only discard eight sound
       // placements to re-place them identically.
       const reason = diagnose(item, ctx, state, occupiedByClass, slots);
-      if (reason.code === 'SEARCH_EXHAUSTED' && backtracks < limits.maxBacktracks) {
+      // A daily limit is the one structural-looking dead end that a search can
+      // relieve: unlike the weekly maximum, moving one of the teacher's other
+      // periods to a different day frees today for this item.
+      const searchable = reason.code === 'SEARCH_EXHAUSTED' || reason.code === 'ALL_QUALIFIED_AT_DAILY_LIMIT';
+      if (searchable && backtracks < limits.maxBacktracks) {
         const unwound = backjump(
           item,
           ctx,
@@ -230,7 +270,7 @@ function orderItems(
   ctx: DomainContext,
   slots: Slot[],
   occupiedByClass: Map<string, Set<string>>,
-  ordering: { classes: 1 | -1; subjects: 1 | -1 },
+  ordering: Ordering,
 ): WorkItem[] {
   const sized = items.map((item) => {
     // Eligible for this class, not merely qualified: a subject with many
@@ -247,6 +287,11 @@ function orderItems(
   return sized
     .sort((a, b) => {
       if (a.size !== b.size) return a.size - b.size;
+      if (ordering.seed !== 0) {
+        const ha = mix(a.item.key, ordering.seed);
+        const hb = mix(b.item.key, ordering.seed);
+        if (ha !== hb) return ha < hb ? -1 : 1;
+      }
       const codeA = ctx.subjects.get(a.item.subjectId)?.code ?? a.item.subjectId;
       const codeB = ctx.subjects.get(b.item.subjectId)?.code ?? b.item.subjectId;
       if (codeA !== codeB) return (codeA < codeB ? -1 : 1) * ordering.subjects;
@@ -276,6 +321,7 @@ function generateCandidates(
   const classOccupied = occupiedByClass.get(item.classGroupId);
   const freeSlots = slots.filter((s) => !classOccupied?.has(slotKey(s)));
   if (freeSlots.length === 0) return [];
+  const dailyCap = ctx.grid.maxPeriodsPerDay ?? null;
 
   // Deterministic teacher order regardless of Set insertion order (NFR-3).
   const teacherIds = [...qualified].sort();
@@ -293,6 +339,9 @@ function generateCandidates(
     for (const slot of freeSlots) {
       const key = slotKey(slot);
       if (unavailable?.has(key)) continue; // H2
+      if (dailyCap !== null && (state.loadByTeacherDay.get(teacherDayKey(teacherId, slot.day)) ?? 0) >= dailyCap) {
+        continue; // H9
+      }
       if (occupied?.has(key)) continue; // H3
       if (forbidden?.has(`${teacherId}@${key}`)) continue;
       out.push({ teacherId, slot }); // H4 via freeSlots, H6 via slots
@@ -337,6 +386,12 @@ function occupy(
   addTo(state.occupiedByTeacher, teacherId, key);
   addTo(occupiedByClass, classGroupId, key);
   state.loadByTeacher.set(teacherId, (state.loadByTeacher.get(teacherId) ?? 0) + 1);
+  const tdKey = teacherDayKey(teacherId, slot.day);
+  state.loadByTeacherDay.set(tdKey, (state.loadByTeacherDay.get(tdKey) ?? 0) + 1);
+  const cdsPeriods = classDaySubjectKey(classGroupId, slot.day, subjectId);
+  let periods = state.classSubjectPeriods.get(cdsPeriods);
+  if (!periods) state.classSubjectPeriods.set(cdsPeriods, (periods = new Map()));
+  periods.set(slot.period, teacherId);
   const csKey = classSubjectKey(classGroupId, subjectId);
   if (!state.teacherOfClassSubject.has(csKey)) state.teacherOfClassSubject.set(csKey, teacherId);
   const cdsKey = classDaySubjectKey(classGroupId, slot.day, subjectId);
@@ -354,6 +409,14 @@ function release(
   const load = (state.loadByTeacher.get(p.candidate.teacherId) ?? 1) - 1;
   if (load <= 0) state.loadByTeacher.delete(p.candidate.teacherId);
   else state.loadByTeacher.set(p.candidate.teacherId, load);
+
+  const tdKey = teacherDayKey(p.candidate.teacherId, p.candidate.slot.day);
+  const dayLoad = (state.loadByTeacherDay.get(tdKey) ?? 1) - 1;
+  if (dayLoad <= 0) state.loadByTeacherDay.delete(tdKey);
+  else state.loadByTeacherDay.set(tdKey, dayLoad);
+  state.classSubjectPeriods
+    .get(classDaySubjectKey(p.item.classGroupId, p.candidate.slot.day, p.item.subjectId))
+    ?.delete(p.candidate.slot.period);
 
   const cdsKey = classDaySubjectKey(p.item.classGroupId, p.candidate.slot.day, p.item.subjectId);
   const onDay = (state.subjectOnDayForClass.get(cdsKey) ?? 1) - 1;
@@ -441,6 +504,19 @@ function backjump(
         wantedSlots.has(key) &&
         usable.includes(teacherId) &&
         !ctx.unavailableByTeacher.get(teacherId)?.has(key)
+      ) {
+        return true;
+      }
+
+      // (a2) A usable teacher held at today's H9 limit by this placement: the
+      // slot may be free, but the teacher cannot take another period that
+      // day until this one moves.
+      const cap = ctx.grid.maxPeriodsPerDay ?? null;
+      if (
+        cap !== null &&
+        usable.includes(teacherId) &&
+        (state.loadByTeacherDay.get(teacherDayKey(teacherId, slot.day)) ?? 0) >= cap &&
+        [...wantedSlots].some((k) => k.startsWith(`${slot.day}:`))
       ) {
         return true;
       }
@@ -593,6 +669,27 @@ export function diagnose(
     return { code: 'ALL_QUALIFIED_UNAVAILABLE', subjectId: item.subjectId, teacherIds: underCapacity };
   }
 
+  // H9 -- available in some free slot, but already at the daily limit on every
+  // such day. Reported distinctly from the weekly maximum because the fix is
+  // different (raise the daily limit, or give the subject to a second
+  // teacher), and because -- unlike the weekly maximum -- a search can
+  // sometimes relieve it by moving another of the teacher's periods to a
+  // different day, so the caller still tries.
+  const dailyCap = ctx.grid.maxPeriodsPerDay ?? null;
+  if (dailyCap !== null) {
+    const anyUnderDailyCap = underCapacity.some((id) => {
+      const unavailable = ctx.unavailableByTeacher.get(id);
+      return freeSlots.some(
+        (s) =>
+          !unavailable?.has(slotKey(s)) &&
+          (state.loadByTeacherDay.get(teacherDayKey(id, s.day)) ?? 0) < dailyCap,
+      );
+    });
+    if (!anyUnderDailyCap) {
+      return { code: 'ALL_QUALIFIED_AT_DAILY_LIMIT', teacherIds: underCapacity, limit: dailyCap };
+    }
+  }
+
   // Otherwise the blocker is contention: a qualified teacher is available in
   // a slot this class has free, but is already teaching someone else there
   // (or that pairing has been forbidden by an earlier unwind). Re-arranging
@@ -657,6 +754,8 @@ export function renderUnplacedReason(
       return `Every teacher qualified for ${subject} (${names(reason.teacherIds)}) is unavailable or already booked in all of ${className}'s free slots.`;
     case 'ALL_QUALIFIED_AT_CAPACITY':
       return `Every teacher qualified for ${subject} (${names(reason.teacherIds)}) has reached their weekly maximum. Raise a maximum or share the subject with another teacher.`;
+    case 'ALL_QUALIFIED_AT_DAILY_LIMIT':
+      return `Every teacher qualified for ${subject} (${names(reason.teacherIds)}) is already teaching ${reason.limit} periods on each day ${className} has a free slot. Raise the daily limit or share the subject with another teacher.`;
     case 'NO_TEACHING_PERIODS':
       return `${className} has no teaching periods available. Every period in the grid is marked non-teaching.`;
     case 'NO_FREE_SLOT_FOR_CLASS':

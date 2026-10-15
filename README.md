@@ -99,9 +99,21 @@ Hard constraints — a timetable breaking any of these cannot be published:
 | H6 | Slot coordinates fall within the configured grid | `OUT_OF_BOUNDS` |
 | **H7** | **The assigned teacher takes that class group** | `NOT_ASSIGNED_TO_CLASS` |
 | **H8** | **The slot is a teaching period, not a break** | `NON_TEACHING_SLOT` |
+| **H9** | **A teacher teaches at most N periods in one day** | `OVER_DAILY_LOAD` |
 
-H1–H6 are §7.1 of the design. **H7 and H8 are additions**, not in the
+H1–H6 are §7.1 of the design. **H7, H8 and H9 are additions**, not in the
 document.
+
+### H9 — daily teaching limit
+
+The most periods one teacher may teach on a single day, set under **Setup →
+Grid shape** (blank = no limit). It comes from the school's printed timetable,
+where 12 of 16 full-time rows have exactly 6 periods every day. The solver
+never exceeds it, the validator rejects a timetable that does, and tightening
+it under an existing draft is refused (naming the teacher) the way shrinking
+the grid is. It is set to **7** here: that is the printed timetable's actual
+maximum, and replaying it (below) shows 7 costs no placements, where a strict 6
+loses about 2%.
 
 ### H8 — non-teaching periods
 
@@ -141,7 +153,41 @@ be given any class. Each teacher now carries an allow-list of class groups.
   labelled, on the same reasoning §7.6 applies to qualification: on the day,
   cover is better than no cover.
 
-Soft constraints S1–S5 are unchanged from §7.1.
+Soft constraints S1–S5 are as in §7.1. Two more, both tuned against the
+printed timetable:
+
+| ID | Preference | Default weight |
+| --- | --- | --- |
+| **S6** | Complete a **double period** with the same teacher, aligned to the bell pairs (1-2, 3-4, 5-6, 7-8) | 15 |
+| **S7** | Keep a teacher's days even, relative to the daily limit (only when one is set) | 20 |
+
+## What the printed timetable showed
+
+`scripts/analysis/` holds a hand transcription of the school's printed 2026-27
+timetable (a photo; initials only, no personal data) and `scripts/replay-existing.ts`
+feeds its demand to the solver. What it showed, and what became of each finding:
+
+| Observed on the sheet | Became |
+| --- | --- |
+| 12 of 16 full-timers teach exactly 6 periods every day, 30 a week; the maximum is 7 | **H9** |
+| 35% of periods are back-to-back with the same teacher and class; 72 of 77 doubles start on an odd period | **S6** (bell-aligned pairs) |
+| Each class gets 6 periods of English, Tamil and Social and 7 of Maths and Science | loaded as the requirements for all 13 classes |
+| Part-time instructors teach 10 periods a week, on 3 days only | not applied: needs the initials resolved to people |
+| Every class gets one each of Library, Co-curricular, Music and Eco-club a week, mostly in periods 5-8 | **not implemented**: needs an "activity" subject any teacher can supervise, with a late-slot preference |
+| 10 combined PE sessions put 2-5 classes with one instructor at once | **not implemented**: the model gives a teacher one class per slot |
+
+**Replaying it.** Given the sheet's own demand (494 periods, 18 teachers), the
+old generator placed 491 but let teachers run to 8 periods a day (20
+teacher-days over 6). With H9 at 7 and S6 it places 491-494 with no teacher
+over 7, and 44-47% of periods in doubles against 40% on paper, 83-87% of them
+bell-aligned against 89%. With the strict limit of 6 it places 484-487. The paper
+itself places all 494, so the solver is still weaker than a person on inputs this
+tight (classes ~95% full, single-subject teachers).
+
+The search got two improvements on the way, both needed by this input: a daily
+limit is now treated as relievable by moving one of the teacher's other periods
+to a different day, and a pass that strands something is retried under up to
+twelve fixed, seeded orderings within a deterministic work budget.
 
 ## Status against the design
 
@@ -245,12 +291,12 @@ Run `npm run bench` to reproduce:
 
 | Metric | Target | Measured |
 | --- | --- | --- |
-| Solver wall clock, 50 teachers × 30 classes × 40 slots | < 2 s p95 | **180 ms p95** |
-| Same at 2× scale (100 × 60) | — | 700 ms p95 |
+| Solver wall clock, 50 teachers × 30 classes × 40 slots | < 2 s p95 | **260 ms p95** |
+| Same at 2× scale (100 × 60) | — | 1.0 s p95 |
 | Requirements auto-placed without intervention | ≥ 90% | **100%** (1050 / 1050) |
 | Hard-constraint violations in solver output | 0 | **0** (asserted by property test) |
 | Domain coverage | 95% lines | **100% lines, 92.7% branches** |
-| Test count | — | 202 Vitest + 11 Playwright |
+| Test count | — | 230 Vitest + 11 Playwright |
 
 `npm run bench` also prints a backtracking sweep (0 / 50 / 200 backtracks, and
 a tighter unwind) so the effect of that setting stays visible rather than

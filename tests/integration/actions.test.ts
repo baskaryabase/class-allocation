@@ -22,8 +22,16 @@ const {
   deleteAssignment,
   setAssignmentLock,
 } = await import('@/app/actions/timetable');
-const { upsertRequirement, updateGridConfig, deleteSubject, setUnavailability, updateTeacher } =
-  await import('@/app/actions/master-data');
+const {
+  upsertRequirement,
+  updateGridConfig,
+  deleteSubject,
+  setUnavailability,
+  updateTeacher,
+  createClassGroup,
+  updateClassGroup,
+  deactivateTeacher,
+} = await import('@/app/actions/master-data');
 const { recordAbsence, assignSubstitute, getSubstituteCandidates } = await import(
   '@/app/actions/substitutes'
 );
@@ -365,6 +373,66 @@ describeDb('Server Actions against a real database', () => {
     });
   });
 
+  describe('class teacher', () => {
+    const classInput = (over: Record<string, unknown> = {}) => ({
+      name: 'Grade 9-D',
+      gradeLevel: 9,
+      classTeacherId: school.ada.id,
+      strength: 25,
+      medium: 'English',
+      ...over,
+    });
+
+    it('stores a class teacher, strength and medium and reads them back', async () => {
+      const created = unwrap(await createClassGroup(classInput()));
+      const row = await prisma.classGroup.findUnique({ where: { id: created.id }, include: { classTeacher: true } });
+      expect(row).toMatchObject({ strength: 25, medium: 'English', classTeacherId: school.ada.id });
+      expect(row?.classTeacher?.name).toBe('Ada');
+    });
+
+    it('lets one teacher be class teacher of several sections', async () => {
+      unwrap(await createClassGroup(classInput({ name: 'Grade 8-A' })));
+      unwrap(await createClassGroup(classInput({ name: 'Grade 9-A' })));
+      expect(await prisma.classGroup.count({ where: { classTeacherId: school.ada.id } })).toBe(2);
+    });
+
+    it('treats no class teacher as valid, and clears one on update', async () => {
+      const created = unwrap(await createClassGroup(classInput({ classTeacherId: null, strength: null, medium: '' })));
+      expect(created.classTeacherId).toBeNull();
+      expect(created.medium).toBeNull();
+
+      const withTeacher = unwrap(await updateClassGroup({ ...classInput(), id: created.id }));
+      expect(withTeacher.classTeacherId).toBe(school.ada.id);
+      const cleared = unwrap(await updateClassGroup({ ...classInput({ classTeacherId: null }), id: created.id }));
+      expect(cleared.classTeacherId).toBeNull();
+    });
+
+    it('rejects an unknown or inactive teacher with a field error, not a foreign-key error', async () => {
+      const unknown = expectFailure(await createClassGroup(classInput({ classTeacherId: 'ghost' })));
+      expect(unknown.code).toBe('NOT_FOUND');
+      expect(unknown.message).not.toMatch(/foreign|constraint|prisma/i);
+
+      unwrap(await deactivateTeacher({ id: school.ben.id }));
+      const inactive = expectFailure(await createClassGroup(classInput({ classTeacherId: school.ben.id })));
+      expect(inactive.code).toBe('INACTIVE_TEACHER');
+      expect(inactive.message).toContain('Ben');
+    });
+
+    it('leaves the class in place, with no class teacher, when its teacher is deleted', async () => {
+      const created = unwrap(await createClassGroup(classInput()));
+      await prisma.teacher.delete({ where: { id: school.ada.id } });
+      const row = await prisma.classGroup.findUnique({ where: { id: created.id } });
+      expect(row).not.toBeNull();
+      expect(row?.classTeacherId).toBeNull();
+    });
+
+    it('does not constrain the timetable: the class teacher is informational', async () => {
+      unwrap(await updateClassGroup({ ...classInput({ name: 'Grade 7-A' }), id: school.c1.id, classTeacherId: school.ben.id }));
+      const draft = unwrap(await generateDraft({}));
+      expect(draft.unplaced).toEqual([]);
+    });
+  });
+
   describe('H7 — teacher class-group restriction', () => {
     it('persists an allow-list and reads it back', async () => {
       unwrap(
@@ -695,6 +763,62 @@ describeDb('Server Actions against a real database', () => {
       const failure = expectFailure(await publishDraft({ versionId: draft.versionId }));
       expect(failure.code).toBe('HARD_VIOLATION');
       expect(failure.message).toContain('non-teaching');
+    });
+  });
+
+  describe('H9 — daily teaching limit', () => {
+    const grid = (maxPeriodsPerDay: number | null) => ({
+      teachingDays: 2,
+      periodsPerDay: 3,
+      periodLabels: [],
+      nonTeachingPeriods: [],
+      maxPeriodsPerDay,
+    });
+
+    it('persists the limit and honours it when generating', async () => {
+      unwrap(await updateGridConfig(grid(2)));
+      const config = await prisma.gridConfig.findUnique({ where: { id: 'singleton' } });
+      expect(config?.maxPeriodsPerDay).toBe(2);
+
+      const draft = unwrap(await generateDraft({}));
+      const perTeacherDay = new Map<string, number>();
+      for (const a of draft.assignments) {
+        const k = `${a.teacherId}|${a.day}`;
+        perTeacherDay.set(k, (perTeacherDay.get(k) ?? 0) + 1);
+      }
+      for (const n of perTeacherDay.values()) expect(n).toBeLessThanOrEqual(2);
+    });
+
+    it('treats a blank limit as none', async () => {
+      unwrap(await updateGridConfig(grid(2)));
+      unwrap(await updateGridConfig({ ...grid(null), maxPeriodsPerDay: '' }));
+      expect((await prisma.gridConfig.findUnique({ where: { id: 'singleton' } }))?.maxPeriodsPerDay).toBeNull();
+    });
+
+    it('rejects a nonsensical limit with a field error', async () => {
+      const result = await updateGridConfig(grid(0));
+      expect(expectFailure(result).code).toBe('VALIDATION_FAILED');
+    });
+
+    it('refuses a limit that an existing draft already breaks, naming the teacher', async () => {
+      const draft = unwrap(await generateDraft({}));
+      const busiest = new Map<string, number>();
+      for (const a of draft.assignments) busiest.set(`${a.teacherId}|${a.day}`, (busiest.get(`${a.teacherId}|${a.day}`) ?? 0) + 1);
+      const most = Math.max(...busiest.values());
+      expect(most).toBeGreaterThan(1);
+
+      const failure = expectFailure(await updateGridConfig(grid(most - 1)));
+      expect(failure.code).toBe('WOULD_STRAND_ASSIGNMENTS');
+      expect(failure.message).toContain(`${most} periods`);
+      expect((await prisma.gridConfig.findUnique({ where: { id: 'singleton' } }))?.maxPeriodsPerDay).toBeNull();
+    });
+
+    it('blocks publication when a limit is tightened under a draft (the validator is the real gate)', async () => {
+      const draft = unwrap(await generateDraft({}));
+      await prisma.gridConfig.update({ where: { id: 'singleton' }, data: { maxPeriodsPerDay: 1 } });
+      const failure = expectFailure(await publishDraft({ versionId: draft.versionId }));
+      expect(failure.code).toBe('HARD_VIOLATION');
+      expect(failure.message).toContain('daily limit');
     });
   });
 

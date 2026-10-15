@@ -35,6 +35,9 @@ model GridConfig {
   /// assembly). Grid-wide: the solver never places in them and the validator
   /// rejects anything that lands there.
   nonTeachingPeriods Int[]
+  /// H9 -- most periods any one teacher may teach in a single day. Null means
+  /// no limit. The school's printed timetable holds full-time staff to 6.
+  maxPeriodsPerDay   Int?
   updatedAt          DateTime @updatedAt
 }
 
@@ -67,6 +70,7 @@ model Teacher {
   absences          Absence[]
   substitutions     Substitution[]      @relation("SubstituteTeacher")
   specialDays       SpecialDayTeacher[]
+  classTeacherOf    ClassGroup[]        @relation("ClassTeacher")
 
   @@index([active])
 }
@@ -81,15 +85,23 @@ model TeacherSubject {
 }
 
 model ClassGroup {
-  id           String                 @id @default(cuid())
-  name         String                 @unique // "Grade 7-A"
-  gradeLevel   Int
-  requirements Requirement[]
-  assignments  Assignment[]
-  teachers     TeacherClassGroup[]
-  specialDays  SpecialDayClassGroup[]
+  id             String                 @id @default(cuid())
+  name           String                 @unique // "Grade 7-A"
+  gradeLevel     Int
+  /// Pastoral owner of the class. Informational: it does not constrain the
+  /// solver. Not unique -- one teacher can be class teacher of several
+  /// sections -- and set null if that teacher is deleted rather than blocking it.
+  classTeacherId String?
+  classTeacher   Teacher?               @relation("ClassTeacher", fields: [classTeacherId], references: [id], onDelete: SetNull)
+  strength       Int?
+  medium         String? // medium of instruction, e.g. "Tamil"
+  requirements   Requirement[]
+  assignments    Assignment[]
+  teachers       TeacherClassGroup[]
+  specialDays    SpecialDayClassGroup[]
 
   @@index([gradeLevel])
+  @@index([classTeacherId])
 }
 
 /// H7 -- which class groups a teacher may be assigned to. No rows for a

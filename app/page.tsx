@@ -142,6 +142,7 @@ export default async function Page({
       teachingDays: config.teachingDays,
       periodsPerDay: config.periodsPerDay,
       nonTeachingPeriods: config.nonTeachingPeriods,
+      maxPeriodsPerDay: config.maxPeriodsPerDay,
       periodLabels: Array.isArray(config.periodLabels)
         ? (config.periodLabels as string[])
         : Array.from({ length: config.periodsPerDay }, (_, i) => `P${i + 1}`),

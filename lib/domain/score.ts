@@ -1,3 +1,4 @@
+import { pairPartner } from './context';
 import type { DomainContext, Slot, SoftWeights } from './types';
 
 /**
@@ -13,7 +14,17 @@ export type ScoreState = {
   subjectOnDayForClass: Map<string, number>;
   /** teacherId -> Set of "day:period" occupied. */
   occupiedByTeacher: Map<string, Set<string>>;
+  /** `${teacherId}|${day}` -> periods taught that day (H9). */
+  loadByTeacherDay: Map<string, number>;
+  /**
+   * `${classGroupId}|${day}|${subjectId}` -> period -> teacherId. What lets S6
+   * see that the other half of a bell pair already holds this class's subject
+   * with the same teacher.
+   */
+  classSubjectPeriods: Map<string, Map<number, string>>;
 };
+
+export const teacherDayKey = (teacherId: string, day: number): string => `${teacherId}|${day}`;
 
 export type Candidate = {
   teacherId: string;
@@ -82,7 +93,24 @@ export function score(
 
   const earlySlot = subject?.core ? 1 - candidate.slot.period / periodsPerDay : 0;
 
+  // S6 -- a double period, aligned to the bell pairs, with the same teacher.
+  const partner = pairPartner(ctx.grid, candidate.slot.period);
+  const partnerTeacher =
+    partner === null
+      ? undefined
+      : state.classSubjectPeriods
+          .get(classDaySubjectKey(item.classGroupId, candidate.slot.day, item.subjectId))
+          ?.get(partner);
+  const pair = partnerTeacher === candidate.teacherId ? 1 : 0;
+
+  // S7 -- prefer the day on which this teacher is least loaded.
+  const cap = ctx.grid.maxPeriodsPerDay ?? null;
+  const dayLoad = state.loadByTeacherDay.get(teacherDayKey(candidate.teacherId, candidate.slot.day)) ?? 0;
+  const dayBalance = cap === null ? 0 : 1 - dayLoad / cap;
+
   return (
+    weights.pair * pair +
+    weights.dayBalance * dayBalance +
     weights.continuity * continuity +
     weights.balance * balance +
     weights.spread * spread -

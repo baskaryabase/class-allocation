@@ -50,6 +50,7 @@ export async function loadDomainContext(): Promise<DomainContext> {
       teachingDays: config.teachingDays,
       periodsPerDay: config.periodsPerDay,
       nonTeachingPeriods: config.nonTeachingPeriods,
+      maxPeriodsPerDay: config.maxPeriodsPerDay,
     },
     teachers: teachers.map(toTeacherView),
     subjects: subjects.map(toSubjectView),
@@ -84,10 +85,20 @@ export const toSubjectView = (s: {
   core: boolean;
 }): SubjectView => ({ id: s.id, name: s.name, code: s.code, colorHex: s.colorHex, core: s.core });
 
-export const toClassGroupView = (c: { id: string; name: string; gradeLevel: number }): ClassGroupView => ({
+export const toClassGroupView = (c: {
+  id: string;
+  name: string;
+  gradeLevel: number;
+  classTeacherId?: string | null;
+  strength?: number | null;
+  medium?: string | null;
+}): ClassGroupView => ({
   id: c.id,
   name: c.name,
   gradeLevel: c.gradeLevel,
+  classTeacherId: c.classTeacherId ?? null,
+  strength: c.strength ?? null,
+  medium: c.medium ?? null,
 });
 
 export const toAssignmentView = (a: {

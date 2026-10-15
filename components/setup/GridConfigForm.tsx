@@ -13,6 +13,9 @@ export function GridConfigForm({ data }: { data: AppData }) {
   const [periods, setPeriods] = React.useState(data.grid.periodsPerDay);
   const [labels, setLabels] = React.useState<string[]>(data.grid.periodLabels);
   const [free, setFree] = React.useState<number[]>(data.grid.nonTeachingPeriods);
+  const [dailyLimit, setDailyLimit] = React.useState<string>(
+    data.grid.maxPeriodsPerDay == null ? '' : String(data.grid.maxPeriodsPerDay),
+  );
 
   React.useEffect(() => {
     setLabels((prev) => Array.from({ length: periods }, (_, i) => prev[i] ?? `P${i + 1}`));
@@ -36,6 +39,7 @@ export function GridConfigForm({ data }: { data: AppData }) {
               periodsPerDay: periods,
               periodLabels: labels,
               nonTeachingPeriods: free,
+              maxPeriodsPerDay: dailyLimit === '' ? null : Number(dailyLimit),
             } as never,
             { successMessage: 'Grid shape saved.' },
           );
@@ -70,6 +74,23 @@ export function GridConfigForm({ data }: { data: AppData }) {
               max={14}
               value={periods}
               onChange={(e) => setPeriods(Number(e.currentTarget.value))}
+            />
+          </Field>
+          <Field
+            label="Max periods per teacher per day"
+            htmlFor="maxPeriodsPerDay"
+            error={save.fieldErrors.maxPeriodsPerDay?.[0]}
+            hint="Leave blank for no limit"
+            className="w-52"
+          >
+            <Input
+              id="maxPeriodsPerDay"
+              type="number"
+              min={1}
+              max={14}
+              placeholder="No limit"
+              value={dailyLimit}
+              onChange={(e) => setDailyLimit(e.currentTarget.value)}
             />
           </Field>
           <div className="flex items-end">

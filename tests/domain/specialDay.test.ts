@@ -68,7 +68,7 @@ describe('specialDayContext', () => {
 
   it('is a single day with its own period shape', () => {
     const ctx = build();
-    expect(ctx.grid).toEqual({ teachingDays: 1, periodsPerDay: 4, nonTeachingPeriods: [3] });
+    expect(ctx.grid).toEqual({ teachingDays: 1, periodsPerDay: 4, nonTeachingPeriods: [3], maxPeriodsPerDay: null });
     expect(specialDayCapacity(saturday)).toBe(3);
   });
 

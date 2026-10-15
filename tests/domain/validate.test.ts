@@ -294,3 +294,36 @@ describe('H8 — non-teaching periods', () => {
     expect(keys).toEqual(['1:1', '1:3', '2:1', '2:3']);
   });
 });
+
+
+describe('H9 — daily teaching limit', () => {
+  const capped = (cap: number | null) =>
+    buildContext({
+      grid: { teachingDays: 2, periodsPerDay: 4, maxPeriodsPerDay: cap },
+      teachers: [teacher('t1', ['math'], { name: 'Ada' })],
+      subjects: [subject('math')],
+      classGroups: [classGroup('c1'), classGroup('c2'), classGroup('c3')],
+      unavailability: [],
+    });
+  const day1 = (n: number): AssignmentView[] =>
+    Array.from({ length: n }, (_, i) => a({ id: `d${i}`, classGroupId: `c${(i % 3) + 1}`, period: i + 1 }));
+
+  it('flags a teacher over the daily limit and names the day', () => {
+    const vs = validateTimetable(day1(4), capped(3));
+    const v = vs.find((x) => x.code === 'OVER_DAILY_LOAD')!;
+    expect(v.severity).toBe('ERROR');
+    expect(v.message).toBe('Ada teaches 4 periods on Monday, above the daily limit of 3.');
+    expect(v.assignmentIds).toHaveLength(4);
+    expect(hasHardViolation(vs)).toBe(true);
+  });
+
+  it('accepts exactly the limit, and any load when there is no limit', () => {
+    expect(validateTimetable(day1(3), capped(3)).filter((x) => x.severity === 'ERROR')).toEqual([]);
+    expect(validateTimetable(day1(4), capped(null)).filter((x) => x.severity === 'ERROR')).toEqual([]);
+  });
+
+  it('counts each day separately', () => {
+    const spread = [...day1(2), a({ id: 'x1', day: 2, period: 1 }), a({ id: 'x2', day: 2, period: 2, classGroupId: 'c2' })];
+    expect(validateTimetable(spread, capped(2)).filter((x) => x.severity === 'ERROR')).toEqual([]);
+  });
+});

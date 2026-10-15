@@ -40,6 +40,13 @@ export type ClassGroupView = {
   id: string;
   name: string;
   gradeLevel: number;
+  /**
+   * Display-only: the solver and validator never read these. Optional so the
+   * pure domain and its fixtures stay unaware of class-details metadata.
+   */
+  classTeacherId?: string | null;
+  strength?: number | null;
+  medium?: string | null;
 };
 
 export type RequirementView = {
@@ -68,6 +75,12 @@ export type GridShape = {
    * never offers them and the validator rejects anything placed in one.
    */
   nonTeachingPeriods: number[];
+  /**
+   * H9 -- the most periods one teacher may teach in a single day. Null or
+   * absent means no limit. Optional so grids without the rule (a special day)
+   * are untouched.
+   */
+  maxPeriodsPerDay?: number | null;
 };
 
 export type DomainContext = {
@@ -87,6 +100,15 @@ export type DomainContext = {
 };
 
 export type SoftWeights = {
+  /**
+   * S7 -- keep each teacher's days even, relative to the daily limit. A
+   * teacher with exactly 5 x limit periods has to land on the limit every day,
+   * and a greedy pass that fills days unevenly strands the last periods.
+   * Only applies when a daily limit is set.
+   */
+  dayBalance: number;
+  /** S6 -- completing a double period aligned to the bell pairs (1-2, 3-4, ...). */
+  pair: number;
   continuity: number;
   balance: number;
   spread: number;
@@ -96,6 +118,11 @@ export type SoftWeights = {
 
 /** TDD 7.1 -- weights are configuration, not code. */
 export const DEFAULT_WEIGHTS: SoftWeights = {
+  // Tuned against the school's printed timetable (scripts/replay-existing.ts):
+  // 15 puts ~45% of periods in back-to-back blocks, against 40% on paper.
+  // Higher overshoots (35 gives ~60%) without placing more; 0 gives 29%.
+  pair: 15,
+  dayBalance: 20,
   continuity: 40,
   balance: 25,
   spread: 20,
@@ -121,6 +148,7 @@ export type UnplacedReason =
   | { code: 'NO_TEACHER_FOR_CLASS'; subjectId: string; classGroupId: string }
   | { code: 'ALL_QUALIFIED_UNAVAILABLE'; subjectId: string; teacherIds: string[] }
   | { code: 'ALL_QUALIFIED_AT_CAPACITY'; teacherIds: string[] }
+  | { code: 'ALL_QUALIFIED_AT_DAILY_LIMIT'; teacherIds: string[]; limit: number }
   | { code: 'NO_FREE_SLOT_FOR_CLASS'; classGroupId: string }
   | { code: 'SEARCH_EXHAUSTED' };
 
@@ -154,6 +182,7 @@ export type ViolationCode =
   | 'TEACHER_DOUBLE_BOOKED'
   | 'CLASS_DOUBLE_BOOKED'
   | 'OVERLOADED'
+  | 'OVER_DAILY_LOAD'
   | 'OUT_OF_BOUNDS'
   | 'NON_TEACHING_SLOT'
   | 'REQUIREMENT_UNMET'

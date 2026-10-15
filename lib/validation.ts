@@ -28,6 +28,10 @@ export const ClassGroupInput = z.object({
   id: id.optional(),
   name: z.string().trim().min(1, 'Name is required').max(60),
   gradeLevel: z.coerce.number().int().min(1).max(13),
+  /** Null or absent means no class teacher assigned. */
+  classTeacherId: id.nullish(),
+  strength: z.coerce.number().int().min(0).max(500).nullish(),
+  medium: z.string().trim().max(40).nullish(),
 });
 
 export const RequirementInput = z.object({
@@ -42,6 +46,11 @@ export const GridConfigInput = z.object({
   periodLabels: z.array(z.string().trim().max(16)).default([]),
   /** H8 -- 1-based indices of the periods that carry no teaching. */
   nonTeachingPeriods: z.array(z.coerce.number().int().min(1).max(14)).default([]),
+  /** H9. Blank or null means no daily limit. */
+  maxPeriodsPerDay: z.preprocess(
+    (v) => (v === '' || v === undefined ? null : v),
+    z.coerce.number().int().min(1).max(14).nullable(),
+  ),
 });
 
 export const SlotInput = z.object({

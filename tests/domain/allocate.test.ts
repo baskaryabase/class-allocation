@@ -11,7 +11,7 @@ import {
   teacher,
   tinySchool,
 } from '../fixtures';
-import type { AssignmentView } from '@/lib/domain/types';
+import { DEFAULT_WEIGHTS, type AssignmentView } from '@/lib/domain/types';
 
 const withoutDuration = (r: ReturnType<typeof allocate>) => ({
   assignments: r.assignments,
@@ -212,7 +212,11 @@ describe('allocate', () => {
       classGroups: [classGroup('c1')],
       unavailability: [],
     });
-    const result = allocate(input({ ctx, requirements: [requirement('c1', 'math', 3)] }));
+    // S6 is switched off here so S3 is what is being measured: with it on, the
+    // school's bell-pair preference deliberately wins over spreading.
+    const result = allocate(
+      input({ ctx, requirements: [requirement('c1', 'math', 3)], weights: { ...DEFAULT_WEIGHTS, pair: 0 } }),
+    );
 
     expect(new Set(result.assignments.map((a) => a.day)).size).toBe(3);
   });
@@ -323,22 +327,19 @@ describe('backtracking', () => {
     return { ctx, requirements };
   }
 
-  it('solves a case no ordering can, by moving the failing class\'s own period aside', () => {
+  it('solves a Latin-square day, which a single greedy pass cannot', () => {
     const { ctx, requirements } = latinSquareSchool();
 
-    // Re-ordering alone cannot do it: with no backtrack budget the solver
-    // exhausts its orderings and still strands a cell.
-    const noSearch = allocate(input({ ctx, requirements, limits: { maxBacktracks: 0, maxUnwind: 8 } }));
-    expect(noSearch.stats.placed).toBe(5);
-    expect(noSearch.stats.attempts).toBeGreaterThan(1);
-
-    const searched = allocate(input({ ctx, requirements }));
-    expect(searched.stats.placed).toBe(6);
-    expect(searched.unplaced).toEqual([]);
-    expect(searched.stats.backtracks).toBeGreaterThan(0);
+    // The default order strands a cell: this is the case that motivated both
+    // restarts and backjumping.
+    const result = allocate(input({ ctx, requirements }));
+    expect(result.stats.placed).toBe(6);
+    expect(result.unplaced).toEqual([]);
     expect(
-      validateTimetable(searched.assignments, ctx, requirements).filter((v) => v.severity === 'ERROR'),
+      validateTimetable(result.assignments, ctx, requirements).filter((v) => v.severity === 'ERROR'),
     ).toEqual([]);
+    // It took more than the first pass to get there.
+    expect(result.stats.attempts + result.stats.backtracks).toBeGreaterThan(1);
   });
 
   it('finds a placement a single greedy pass misses', () => {
@@ -577,5 +578,212 @@ describe('H8 — non-teaching periods', () => {
     const result = allocate(input({ ctx, requirements: [requirement('c1', 'math', 1)] }));
     expect(result.assignments).toEqual([]);
     expect(result.unplaced[0]!.reason.code).toBe('NO_FREE_SLOT_FOR_CLASS');
+  });
+});
+
+
+describe('H9 — daily teaching limit', () => {
+  const school = (maxPeriodsPerDay: number | null, teachers = [teacher('t1', ['math'])]) =>
+    buildContext({
+      grid: { teachingDays: 3, periodsPerDay: 6, maxPeriodsPerDay },
+      teachers,
+      subjects: [subject('math')],
+      classGroups: [classGroup('c1'), classGroup('c2'), classGroup('c3')],
+      unavailability: [],
+    });
+
+  it('never gives a teacher more than the limit on one day', () => {
+    const ctx = school(4);
+    const requirements = [requirement('c1', 'math', 6), requirement('c2', 'math', 6)];
+    const result = allocate(input({ ctx, requirements }));
+
+    const perDay = new Map<number, number>();
+    for (const a of result.assignments) perDay.set(a.day, (perDay.get(a.day) ?? 0) + 1);
+    for (const n of perDay.values()) expect(n).toBeLessThanOrEqual(4);
+    // 3 days x 4 = 12 periods is exactly what the one teacher can give.
+    expect(result.assignments).toHaveLength(12);
+    expect(result.unplaced).toEqual([]);
+  });
+
+  it('is unconstrained when no limit is set, and bites when one is', () => {
+    // Only day 1 is usable, so the whole load has to land on it.
+    const oneDay = (cap: number | null) =>
+      buildContext({
+        grid: { teachingDays: 3, periodsPerDay: 6, maxPeriodsPerDay: cap },
+        teachers: [teacher('t1', ['math'])],
+        subjects: [subject('math')],
+        classGroups: [classGroup('c1'), classGroup('c2')],
+        unavailability: [2, 3].flatMap((day) =>
+          [1, 2, 3, 4, 5, 6].map((period) => ({ teacherId: 't1', day, period })),
+        ),
+      });
+    const requirements = [requirement('c1', 'math', 3), requirement('c2', 'math', 3)];
+
+    expect(allocate(input({ ctx: oneDay(null), requirements })).assignments).toHaveLength(6);
+    const capped = allocate(input({ ctx: oneDay(4), requirements }));
+    expect(capped.assignments).toHaveLength(4);
+    expect(capped.unplaced[0]!.reason.code).toBe('ALL_QUALIFIED_AT_DAILY_LIMIT');
+  });
+
+  it('diagnoses a teacher held at the limit distinctly from one at the weekly maximum', () => {
+    const ctx = school(2); // 3 days x 2 = 6 periods, well under the weekly 30
+    const result = allocate(input({ ctx, requirements: [requirement('c1', 'math', 6), requirement('c2', 'math', 2)] }));
+
+    expect(result.assignments).toHaveLength(6);
+    const unplaced = result.unplaced.find((u) => u.classGroupId === 'c2')!;
+    expect(unplaced.reason).toMatchObject({ code: 'ALL_QUALIFIED_AT_DAILY_LIMIT', limit: 2 });
+    expect(unplaced.message).toContain('2 periods on each day');
+  });
+
+  it('shares work between teachers rather than exceeding the limit', () => {
+    const ctx = school(2, [teacher('t1', ['math']), teacher('t2', ['math'])]);
+    const result = allocate(input({ ctx, requirements: [requirement('c1', 'math', 6), requirement('c2', 'math', 6)] }));
+    expect(result.unplaced).toEqual([]);
+    expect(
+      validateTimetable(result.assignments, ctx, [requirement('c1', 'math', 6), requirement('c2', 'math', 6)]).filter(
+        (v) => v.severity === 'ERROR',
+      ),
+    ).toEqual([]);
+  });
+
+  it('counts locked assignments towards the day', () => {
+    const ctx = school(2);
+    const locked: AssignmentView[] = [1, 2].map((period) => ({
+      id: `l${period}`, classGroupId: 'c1', subjectId: 'math', teacherId: 't1', day: 1, period, locked: true,
+    }));
+    const result = allocate(input({ ctx, requirements: [requirement('c2', 'math', 3)], locked }));
+    expect(result.assignments.filter((a) => a.day === 1 && !a.locked)).toHaveLength(0);
+  });
+});
+
+describe('H9 — relieving a daily limit by moving a period to another day', () => {
+  /**
+   * t1 is the only phys teacher and may teach one period a day. Class A's phys
+   * period is placed first and takes day 1, which leaves t1 capped there. Class
+   * B can only be taught in day-1 period 2, and its only other maths teacher
+   * (t2) is off on day 1 -- so B is stuck on the daily limit, not on a slot.
+   * The fix is to move A's period to day 2, which A can use.
+   */
+  function dayLimitSchool() {
+    const ctx = buildContext({
+      grid: { teachingDays: 2, periodsPerDay: 2, maxPeriodsPerDay: 1 },
+      teachers: [
+        teacher('t1', ['phys', 'math']),
+        teacher('t2', ['math']),
+        teacher('f', ['eng']),
+        teacher('e1', ['eng']),
+        teacher('e2', ['eng']),
+        teacher('e3', ['eng']),
+      ],
+      subjects: [subject('phys', { code: 'A-PHYS' }), subject('math', { code: 'B-MATH' }), subject('eng')],
+      classGroups: [classGroup('a'), classGroup('b')],
+      unavailability: [1, 2].map((period) => ({ teacherId: 't2', day: 1, period })),
+    });
+    const lock = (id: string, classGroupId: string, teacherId: string, day: number, period: number): AssignmentView => ({
+      id, classGroupId, subjectId: 'eng', teacherId, day, period, locked: true,
+    });
+    return {
+      ctx,
+      requirements: [requirement('a', 'phys', 1), requirement('b', 'math', 1)],
+      // Leave class A only {day1 p1, day2 p1} and class B only {day1 p2}.
+      locked: [
+        lock('la1', 'a', 'f', 1, 2),
+        lock('la2', 'a', 'f', 2, 2),
+        lock('lb1', 'b', 'e1', 1, 1),
+        lock('lb2', 'b', 'e2', 2, 1),
+        lock('lb3', 'b', 'e3', 2, 2),
+      ],
+    };
+  }
+
+  it('moves another of the teacher\'s periods to a free day instead of leaving one unplaced', () => {
+    const { ctx, requirements, locked } = dayLimitSchool();
+    const result = allocate(input({ ctx, requirements, locked }));
+
+    const placed = result.assignments.filter((x) => !x.locked);
+    expect(placed).toHaveLength(2);
+    expect(result.unplaced).toEqual([]);
+    expect(result.stats.backtracks).toBeGreaterThan(0);
+
+    // t1 teaches B on day 1 and A on day 2: one period each day.
+    expect(placed.find((x) => x.classGroupId === 'b')).toMatchObject({ teacherId: 't1', day: 1, period: 2 });
+    expect(placed.find((x) => x.classGroupId === 'a')).toMatchObject({ teacherId: 't1', day: 2, period: 1 });
+  });
+
+  it('still reports the daily limit when no move can help', () => {
+    const { ctx, requirements, locked } = dayLimitSchool();
+    // Remove class A's day-2 option, so t1 genuinely has nowhere else to go.
+    const stuck = [...locked, { ...locked[0]!, id: 'la3', day: 2, period: 1 }];
+    const result = allocate(input({ ctx, requirements, locked: stuck }));
+    expect(result.unplaced).toHaveLength(1);
+    expect(['ALL_QUALIFIED_AT_DAILY_LIMIT', 'SEARCH_EXHAUSTED']).toContain(result.unplaced[0]!.reason.code);
+  });
+});
+
+describe('S6 — double periods aligned to the bell pairs', () => {
+  const ctx = () =>
+    buildContext({
+      grid: { teachingDays: 5, periodsPerDay: 8 },
+      teachers: [teacher('t1', ['math'])],
+      subjects: [subject('math')],
+      classGroups: [classGroup('c1')],
+      unavailability: [],
+    });
+
+  /** Back-to-back pairs on the same day, and how many start on an odd period. */
+  const doubles = (as: AssignmentView[]) => {
+    const key = new Set(as.map((a) => `${a.day}:${a.period}`));
+    const starts = as.filter((a) => key.has(`${a.day}:${a.period + 1}`));
+    return { count: starts.length, aligned: starts.filter((a) => a.period % 2 === 1).length };
+  };
+
+  it('puts a class\'s periods together as bell-aligned doubles', () => {
+    // The weight is raised so the mechanism is what is measured; the shipped
+    // default is tuned to the school's 40% (see scripts/replay-existing.ts),
+    // not to maximise doubles.
+    const result = allocate(
+      input({ ctx: ctx(), requirements: [requirement('c1', 'math', 6)], weights: { ...DEFAULT_WEIGHTS, pair: 100 } }),
+    );
+    const d = doubles(result.assignments);
+    expect(d.count).toBe(3); // six periods as three doubles
+    expect(d.aligned).toBe(3);
+  });
+
+  it('does not pair periods across a bell boundary (2-3 or 4-5)', () => {
+    const result = allocate(
+      input({ ctx: ctx(), requirements: [requirement('c1', 'math', 8)], weights: { ...DEFAULT_WEIGHTS, pair: 100 } }),
+    );
+    for (const a of result.assignments) {
+      const partner = result.assignments.find((b) => b.day === a.day && b.period === a.period + 1);
+      if (partner) expect(a.period % 2).toBe(1);
+    }
+  });
+
+  it('prefers no doubles at all when the weight is zero', () => {
+    const noPair = allocate(
+      input({ ctx: ctx(), requirements: [requirement('c1', 'math', 5)], weights: { ...DEFAULT_WEIGHTS, pair: 0 } }),
+    );
+    const withPair = allocate(
+      input({ ctx: ctx(), requirements: [requirement('c1', 'math', 5)], weights: { ...DEFAULT_WEIGHTS, pair: 100 } }),
+    );
+    expect(doubles(withPair.assignments).count).toBeGreaterThan(doubles(noPair.assignments).count);
+  });
+
+  it('only pairs with the same teacher', () => {
+    const two = buildContext({
+      grid: { teachingDays: 1, periodsPerDay: 4 },
+      teachers: [teacher('a', ['math']), teacher('b', ['math'])],
+      subjects: [subject('math')],
+      classGroups: [classGroup('c1')],
+      unavailability: [{ teacherId: 'a', day: 1, period: 2 }],
+    });
+    const result = allocate(
+      input({ ctx: two, requirements: [requirement('c1', 'math', 2)], weights: { ...DEFAULT_WEIGHTS, pair: 100 } }),
+    );
+    // a is blocked in period 2, so a pair 1-2 would need a different teacher
+    // in period 2: the bonus must not reward that.
+    const p1 = result.assignments.find((x) => x.period === 1);
+    const p2 = result.assignments.find((x) => x.period === 2);
+    if (p1 && p2) expect(p1.teacherId).toBe(p2.teacherId);
   });
 });

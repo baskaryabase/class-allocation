@@ -165,6 +165,23 @@ export function validateTimetable(
     }
   }
 
+  // --- H9: at most maxPeriodsPerDay periods for a teacher on one day --------
+  const dailyCap = ctx.grid.maxPeriodsPerDay ?? null;
+  if (dailyCap !== null) {
+    for (const [, group] of groupBy(grid, (a) => `${a.teacherId}|${a.day}`)) {
+      if (group.length <= dailyCap) continue;
+      const first = group[0]!;
+      violations.push({
+        code: 'OVER_DAILY_LOAD',
+        severity: 'ERROR',
+        message: `${teacherName(ctx, first.teacherId)} teaches ${group.length} periods on ${dayName(first.day)}, above the daily limit of ${dailyCap}.`,
+        assignmentIds: group.map((a) => a.id),
+        teacherId: first.teacherId,
+        slot: { day: first.day, period: first.period },
+      });
+    }
+  }
+
   // --- Warning: REQUIREMENT_UNMET (FR-19) ----------------------------------
   const placedCounts = new Map<string, number>();
   for (const a of grid) {

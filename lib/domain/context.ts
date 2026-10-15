@@ -63,6 +63,7 @@ export function buildContext(input: BuildContextInput): DomainContext {
       teachingDays: input.grid.teachingDays,
       periodsPerDay: input.grid.periodsPerDay,
       nonTeachingPeriods: [...new Set(input.grid.nonTeachingPeriods ?? [])].sort((a, b) => a - b),
+      maxPeriodsPerDay: input.grid.maxPeriodsPerDay ?? null,
     },
     teachers,
     subjects: new Map(input.subjects.map((s) => [s.id, s])),
@@ -139,4 +140,15 @@ export function eligibleFor(
   return [...(ctx.qualifiedBySubject.get(subjectId) ?? [])]
     .filter((id) => ctx.teachers.get(id)?.active && canTeachClass(ctx, id, classGroupId))
     .sort();
+}
+
+/**
+ * S6 -- the other half of a bell pair. Periods pair up 1-2, 3-4, 5-6, 7-8: 72
+ * of the 77 double periods on the school's printed timetable start on an odd
+ * period. Null when the partner is off the grid or is a non-teaching period.
+ */
+export function pairPartner(grid: GridShape, period: number): number | null {
+  const partner = period % 2 === 1 ? period + 1 : period - 1;
+  if (partner < 1 || partner > grid.periodsPerDay) return null;
+  return grid.nonTeachingPeriods.includes(partner) ? null : partner;
 }

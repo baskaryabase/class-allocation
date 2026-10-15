@@ -112,9 +112,36 @@ export const deactivateTeacher = action('deactivateTeacher', IdOnly, async ({ id
 
 // ---------- Class groups (FR-3) ----------
 
+/**
+ * A class teacher has to be someone who can actually be one. An unknown id
+ * would otherwise surface as a raw foreign-key error; an inactive teacher
+ * would leave a class owned by someone who is no longer timetabled.
+ */
+async function assertClassTeacher(classTeacherId: string | null | undefined) {
+  if (!classTeacherId) return;
+  const teacher = await prisma.teacher.findUnique({ where: { id: classTeacherId } });
+  if (!teacher) {
+    throw new DomainError('NOT_FOUND', 'That class teacher no longer exists.', {
+      classTeacherId: ['Choose an existing teacher'],
+    });
+  }
+  if (!teacher.active) {
+    throw new DomainError('INACTIVE_TEACHER', `${teacher.name} is inactive and cannot be a class teacher.`, {
+      classTeacherId: ['Choose an active teacher'],
+    });
+  }
+}
+
 export const createClassGroup = action('createClassGroup', ClassGroupInput, async (input) => {
+  await assertClassTeacher(input.classTeacherId);
   const classGroup = await prisma.classGroup.create({
-    data: { name: input.name, gradeLevel: input.gradeLevel },
+    data: {
+      name: input.name,
+      gradeLevel: input.gradeLevel,
+      classTeacherId: input.classTeacherId ?? null,
+      strength: input.strength ?? null,
+      medium: input.medium || null,
+    },
   });
   revalidatePath('/');
   return classGroup;
@@ -124,9 +151,16 @@ export const updateClassGroup = action(
   'updateClassGroup',
   ClassGroupInput.extend({ id: z.string().min(1) }),
   async (input) => {
+    await assertClassTeacher(input.classTeacherId);
     const classGroup = await prisma.classGroup.update({
       where: { id: input.id },
-      data: { name: input.name, gradeLevel: input.gradeLevel },
+      data: {
+        name: input.name,
+        gradeLevel: input.gradeLevel,
+        classTeacherId: input.classTeacherId ?? null,
+        strength: input.strength ?? null,
+        medium: input.medium || null,
+      },
     });
     revalidatePath('/');
     return classGroup;
@@ -262,6 +296,28 @@ export const updateGridConfig = action('updateGridConfig', GridConfigInput, asyn
     );
   }
 
+  // H9 -- a daily limit that a draft or the published timetable already
+  // breaks would invalidate it on save. Refuse and name the teacher and day.
+  if (input.maxPeriodsPerDay !== null) {
+    const over = await prisma.assignment.groupBy({
+      by: ['versionId', 'teacherId', 'day'],
+      where: { version: { state: { in: ['DRAFT', 'PUBLISHED'] }, specialDayId: null } },
+      _count: { id: true },
+      having: { id: { _count: { gt: input.maxPeriodsPerDay } } },
+      orderBy: { _count: { id: 'desc' } }, // the worst offender is the useful one to name
+      take: 1,
+    });
+    if (over.length > 0) {
+      const worst = over[0]!;
+      const teacher = await prisma.teacher.findUnique({ where: { id: worst.teacherId } });
+      throw new DomainError(
+        'WOULD_STRAND_ASSIGNMENTS',
+        `${teacher?.name ?? 'A teacher'} already teaches ${worst._count.id} periods on day ${worst.day}. Regenerate or move periods before setting a limit of ${input.maxPeriodsPerDay}.`,
+        { maxPeriodsPerDay: [`Currently exceeded: ${worst._count.id} periods in one day`] },
+      );
+    }
+  }
+
   const config = await prisma.gridConfig.upsert({
     where: { id: SINGLETON },
     create: {
@@ -270,12 +326,14 @@ export const updateGridConfig = action('updateGridConfig', GridConfigInput, asyn
       periodsPerDay: input.periodsPerDay,
       periodLabels: labels,
       nonTeachingPeriods: nonTeaching,
+      maxPeriodsPerDay: input.maxPeriodsPerDay,
     },
     update: {
       teachingDays: input.teachingDays,
       periodsPerDay: input.periodsPerDay,
       periodLabels: labels,
       nonTeachingPeriods: nonTeaching,
+      maxPeriodsPerDay: input.maxPeriodsPerDay,
     },
   });
   revalidatePath('/');
