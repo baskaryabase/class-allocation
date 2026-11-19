@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db/client';
+import { assertDraftUnchanged } from '@/lib/db/publish';
 import { action, DomainError } from '@/lib/actions/result';
 import {
   DeleteAssignmentInput,
@@ -186,25 +187,31 @@ export const setAssignmentLock = action('setAssignmentLock', SetAssignmentLockIn
 // ---------- Publish / discard (FR-11, FR-12, FR-20) ----------
 
 export const publishDraft = action('publishDraft', VersionInput, async (input) => {
-  const publishedAt = await prisma.$transaction(async (tx) => {
-    const draft = await tx.timetableVersion.findUnique({
-      where: { id: input.versionId },
-      include: { assignments: true },
-    });
-    if (!draft) throw new DomainError('NOT_FOUND', 'That draft no longer exists.');
-    if (draft.state !== 'DRAFT') throw new DomainError('NOT_A_DRAFT', 'That version is not a draft.');
+  const draft = await prisma.timetableVersion.findUnique({
+    where: { id: input.versionId },
+    include: { assignments: true },
+  });
+  if (!draft) throw new DomainError('NOT_FOUND', 'That draft no longer exists.');
+  if (draft.state !== 'DRAFT') throw new DomainError('NOT_A_DRAFT', 'That version is not a draft.');
 
-    // FR-20 -- re-run the validator inside the transaction, closing the window
-    // between the client-side check and the commit.
-    const [ctx, requirements] = await Promise.all([loadDomainContext(), listRequirements()]);
-    const violations = validateTimetable(draft.assignments.map(toAssignmentView), ctx, requirements);
-    if (hasHardViolation(violations)) {
-      const errors = violations.filter((v) => v.severity === 'ERROR');
-      throw new DomainError(
-        'HARD_VIOLATION',
-        `Cannot publish: ${errors.length} hard constraint violation${errors.length === 1 ? '' : 's'} remain. First: ${errors[0]!.message}`,
-      );
-    }
+  // FR-20 -- the server re-runs the validator at publish time; the client-side
+  // check is advisory. This runs before the transaction, not inside it: the
+  // loaders use the shared client, and on SQLite the transaction holds the only
+  // connection, so a read through any other client would wait on it forever.
+  // The transaction below closes the window instead, by confirming the draft is
+  // still exactly the grid that was validated.
+  const [ctx, requirements] = await Promise.all([loadDomainContext(), listRequirements()]);
+  const violations = validateTimetable(draft.assignments.map(toAssignmentView), ctx, requirements);
+  if (hasHardViolation(violations)) {
+    const errors = violations.filter((v) => v.severity === 'ERROR');
+    throw new DomainError(
+      'HARD_VIOLATION',
+      `Cannot publish: ${errors.length} hard constraint violation${errors.length === 1 ? '' : 's'} remain. First: ${errors[0]!.message}`,
+    );
+  }
+
+  const publishedAt = await prisma.$transaction(async (tx) => {
+    await assertDraftUnchanged(tx, draft.id, draft.assignments);
 
     const now = new Date();
     await tx.timetableVersion.updateMany({

@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { expect, type Page } from '@playwright/test';
+import { E2E_DATABASE_URL } from './db';
 
 const run = promisify(execFile);
 
@@ -10,7 +11,10 @@ const run = promisify(execFile);
  * so without this the order files happen to run in decides whether they pass.
  */
 export async function resetDatabase() {
-  await run('npm', ['run', 'seed'], { cwd: process.cwd() });
+  await run('npm', ['run', 'seed'], {
+    cwd: process.cwd(),
+    env: { ...process.env, DATABASE_URL: E2E_DATABASE_URL },
+  });
 }
 
 export const ADMIN_EMAIL = process.env.ADMIN_EMAIL ?? 'admin@school.test';

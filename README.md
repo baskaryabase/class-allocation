@@ -9,30 +9,74 @@ against a fixed constraint set, and handles same-day substitute cover.
 
 ```bash
 npm install
-cp .env.example .env          # then set DATABASE_URL and AUTH_SECRET
-npm run db:up                 # optional: local embedded Postgres on :55432
-npx prisma db push            # or: npm run db:migrate
+cp .env.example .env          # DATABASE_URL points at a SQLite file
+npx prisma db push            # creates prisma/dev.db from the schema
 npm run seed                  # the 15-teacher / 8-class school of Appendix B
 npm run dev                   # http://localhost:3000
 ```
 
-`npm run db:up` prints both connection strings it creates. The integration
-suite **truncates every table**, so it uses `TEST_DATABASE_URL` in preference
-to `DATABASE_URL`; point it at the second database and your development data
-survives `npm test`. Apply the schema to it once:
-
-```bash
-DATABASE_URL="$TEST_DATABASE_URL" npx prisma db push
-```
+The database is **SQLite**: one file, no server to install or start. (It was
+Postgres until the desktop app; the departure from TDD §5.1 is deliberate — a
+portable app cannot ask a school office to run a database server.) The
+integration and Playwright suites build and empty their own files
+(`prisma/test.db`, `prisma/e2e.db`), so `npm test` never touches
+`prisma/dev.db`.
 
 The seed prints the administrator credentials it created (default
-`admin@school.test` / `allocate`). For a real deployment, generate a hash with
-`npm run hash "<password>"` and set `ADMIN_PASSWORD_HASH`.
+`admin@school.test` / `allocate`). For a web deployment, generate a hash with
+`npm run hash "<password>"` and set `ADMIN_PASSWORD_HASH`. The desktop app has
+no login (see below).
 
-`npm run db:up` exists only so a clean checkout works on a machine with no
-Postgres installed; it runs a real cluster from a dev dependency into
-`.pgdata/`. The production target is a hosted Postgres (Neon / Supabase), per
-TDD §5.1.
+### SQLite notes
+
+- SQLite has no array columns, so `nonTeachingPeriods` (grid and special days)
+  and an absence's `periods` are JSON, read back through `lib/db/json.ts`.
+- `DATABASE_URL` carries `connection_limit=1`: Prisma then queues queries
+  instead of tripping SQLite's single-writer lock. The consequence is that
+  **inside `prisma.$transaction` you must only use `tx`** — a read through the
+  shared client waits for the connection the transaction is holding. The test
+  suite runs with the same limit, so a violation fails a test rather than
+  hanging an installed app.
+
+## Desktop app (macOS and Windows)
+
+`npm run dist` builds installers into `release/`:
+
+| File | For |
+| --- | --- |
+| `Allocate-<v>-mac-arm64.dmg` | Apple-silicon Macs |
+| `Allocate-<v>-mac-x64.dmg` | Intel Macs |
+| `Allocate-<v>-win-x64.exe` | Windows, **portable** (no installer; runs from a folder or USB stick) |
+
+(`npm run dist:mac`, `npm run dist:win` build one platform. Windows can be built
+from a Mac; neither build has been run on the other OS here.)
+
+How it works: Electron starts the Next.js standalone server on a random
+`127.0.0.1` port and shows it in a window. There is no login: instead a random
+per-launch token goes to the window as a cookie and to the server in
+`ALLOCATE_DESKTOP_TOKEN`, and middleware answers 403 to anything without it
+(`lib/desktop.ts`), so other programs on the machine cannot drive the server.
+
+**Where the data is.** macOS: `~/Library/Application Support/Allocate/data/allocate.db`.
+Windows portable: `AllocateData\allocate.db` next to the `.exe` (falls back to
+`%APPDATA%` if that folder is read-only). **File ▸ Back up database…** and
+**Restore from backup…** copy that file; **Show data folder** opens it. Errors
+go to `server.log` / `startup-error.log` there.
+
+**Starting data.** `npm run desktop:snapshot` copies `prisma/dev.db` to
+`build/initial.db`, which every installer built afterwards carries as the
+first-launch database. Delete that file (or never run the snapshot) to ship an
+empty one. It is read once, on a computer's first launch.
+
+**Changing the schema after release.** Installed copies upgrade themselves on
+start from `prisma/migrations-sql/NNNN_name.sql`, applied once each in order
+(`electron/migrate.cjs`, tracked in SQLite's `user_version`). After editing
+`schema.prisma`, run `npm run desktop:migration -- <name>` and commit the file;
+`tests/migrations.test.ts` fails if the schema and the migrations disagree.
+
+**Not signed.** The builds are unsigned: macOS asks you to right-click ▸ Open
+the first time, and Windows SmartScreen asks "Run anyway". Signing needs an
+Apple Developer ID and a Windows code-signing certificate.
 
 ## Scripts
 
@@ -42,11 +86,13 @@ TDD §5.1.
 | `npm run typecheck` | `tsc --noEmit`, strict |
 | `npm test` | every Vitest layer (domain, property, integration, component) |
 | `npm run test:domain` | the pure domain suites only — no database needed |
-| `npm run test:integration` | Server Actions against `TEST_DATABASE_URL` |
-| `npm run test:e2e` | Playwright; expects a seeded database |
+| `npm run test:integration` | Server Actions against `prisma/test.db` |
+| `npm run test:e2e` | Playwright on its own port (3100) and database (`prisma/e2e.db`), seeded for you |
 | `npm run bench` | solver benchmark at target and 2× target scale (NFR-1) |
 | `npm run seed` | reset and reseed the school |
-| `npm run db:up` / `db:down` | start / stop the local embedded Postgres |
+| `npm run desktop` / `dist` | run / package the Electron app |
+| `npm run desktop:migration -- <name>` | write the SQL migration for a schema change |
+| `npm run desktop:snapshot` | ship `prisma/dev.db` as the installers' starting data |
 
 ## Layout
 
@@ -325,12 +371,11 @@ of which are covered but not all arms.
 
 ```bash
 npm run test:domain    # pure, fast, no database
-npm test               # adds integration (needs DATABASE_URL) and components
-npm run test:e2e       # needs a seeded database and a dev server
+npm test               # adds integration (its own SQLite file) and components
+npm run test:e2e       # starts its own server and database
 ```
 
-Integration tests skip themselves when neither `TEST_DATABASE_URL` nor
-`DATABASE_URL` is set. They cover the
+The integration tests cover the
 transactional behaviour §11 calls out specifically: concurrent
 `moveAssignment` calls targeting one slot leave exactly one winner,
 `publishDraft` rolls back when a violation appears between check and commit,

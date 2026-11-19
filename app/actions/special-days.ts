@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db/client';
+import { assertDraftUnchanged } from '@/lib/db/publish';
 import { action, DomainError } from '@/lib/actions/result';
 import { SpecialDayIdInput, SpecialDayInput } from '@/lib/validation';
 import { solverLimits, solverWeights } from '@/lib/config';
@@ -193,30 +194,30 @@ export const generateSpecialDayDraft = action(
 );
 
 export const publishSpecialDay = action('publishSpecialDay', SpecialDayIdInput, async ({ specialDayId }) => {
-  const publishedAt = await prisma.$transaction(async (tx) => {
-    const draft = await tx.timetableVersion.findFirst({
-      where: { specialDayId, state: 'DRAFT' },
-      include: { assignments: true },
-      orderBy: { createdAt: 'desc' },
-    });
-    if (!draft) throw new DomainError('NOT_FOUND', 'This special day has no draft to publish.');
+  const draft = await prisma.timetableVersion.findFirst({
+    where: { specialDayId, state: 'DRAFT' },
+    include: { assignments: true },
+    orderBy: { createdAt: 'desc' },
+  });
+  if (!draft) throw new DomainError('NOT_FOUND', 'This special day has no draft to publish.');
 
-    // FR-20 applies here too: the gate runs inside the transaction against the
-    // day's own context, so a teacher who dropped out since the draft was
-    // generated blocks publication rather than appearing on a live timetable.
-    const { ctx, plan } = await loadDay(specialDayId);
-    const violations = validateTimetable(
-      draft.assignments.map(toAssignmentView),
-      ctx,
-      planToRequirements(plan),
+  // FR-20 applies here too: the gate runs against the day's own context, so a
+  // teacher who dropped out since the draft was generated blocks publication
+  // rather than appearing on a live timetable. It runs before the transaction
+  // for the reason given on publishDraft (SQLite's single connection); the
+  // transaction then confirms the draft is still what was validated.
+  const { ctx, plan } = await loadDay(specialDayId);
+  const violations = validateTimetable(draft.assignments.map(toAssignmentView), ctx, planToRequirements(plan));
+  if (hasHardViolation(violations)) {
+    const errors = violations.filter((v) => v.severity === 'ERROR');
+    throw new DomainError(
+      'HARD_VIOLATION',
+      `Cannot publish: ${errors.length} hard constraint violation${errors.length === 1 ? '' : 's'} remain. First: ${errors[0]!.message}`,
     );
-    if (hasHardViolation(violations)) {
-      const errors = violations.filter((v) => v.severity === 'ERROR');
-      throw new DomainError(
-        'HARD_VIOLATION',
-        `Cannot publish: ${errors.length} hard constraint violation${errors.length === 1 ? '' : 's'} remain. First: ${errors[0]!.message}`,
-      );
-    }
+  }
+
+  const publishedAt = await prisma.$transaction(async (tx) => {
+    await assertDraftUnchanged(tx, draft.id, draft.assignments);
 
     const now = new Date();
     await tx.timetableVersion.updateMany({

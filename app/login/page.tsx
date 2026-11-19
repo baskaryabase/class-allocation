@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { AuthError } from 'next-auth';
 import { auth, signIn } from '@/lib/auth';
+import { isDesktop } from '@/lib/desktop';
 import { Button, Card, Field, Input } from '@/components/ui/primitives';
 
 export default async function LoginPage({
@@ -9,6 +10,7 @@ export default async function LoginPage({
   searchParams: Promise<{ from?: string; error?: string }>;
 }) {
   const params = await searchParams;
+  if (isDesktop()) redirect('/');
   const session = await auth();
   if (session?.user) redirect(params.from ?? '/');
 

@@ -1,5 +1,5 @@
 import { unstable_noStore as noStore } from 'next/cache';
-import { auth } from '@/lib/auth';
+import { currentUser } from '@/lib/authz';
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/db/client';
 import {
@@ -30,6 +30,7 @@ import {
   specialDayCapacity,
 } from '@/lib/domain/specialDay';
 import type { AppData, SpecialDayDetail } from '@/lib/view';
+import { toIntArray } from '@/lib/db/json';
 
 /**
  * TDD 9.1 -- one route. The whole product is a single Server Component that
@@ -43,8 +44,8 @@ export default async function Page({
   searchParams: Promise<{ tab?: string; class?: string; teacher?: string; view?: string; date?: string }>;
 }) {
   noStore();
-  const session = await auth();
-  if (!session?.user) redirect('/login');
+  const user = await currentUser();
+  if (!user) redirect('/login');
 
   const params = await searchParams;
   const date = params.date ?? isoDate(new Date());
@@ -141,7 +142,7 @@ export default async function Page({
     grid: {
       teachingDays: config.teachingDays,
       periodsPerDay: config.periodsPerDay,
-      nonTeachingPeriods: config.nonTeachingPeriods,
+      nonTeachingPeriods: toIntArray(config.nonTeachingPeriods),
       maxPeriodsPerDay: config.maxPeriodsPerDay,
       periodLabels: Array.isArray(config.periodLabels)
         ? (config.periodLabels as string[])
@@ -175,5 +176,5 @@ export default async function Page({
     specialDays,
   };
 
-  return <AppShell data={data} params={params} userEmail={session.user.email ?? ''} />;
+  return <AppShell data={data} params={params} userEmail={user.email} />;
 }

@@ -3,10 +3,13 @@ import { loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
 
-// Integration tests need DATABASE_URL; loading .env here means `npm test`
-// picks up a local cluster without every contributor exporting it by hand.
-// They skip themselves when it is absent (see tests/integration/helpers.ts).
+// Integration tests run against their own SQLite file (never the one you
+// develop against: they empty every table). globalSetup creates its schema.
 const env = loadEnv('test', process.cwd(), '');
+// connection_limit=1 matches the desktop app. It is what turns "a transaction
+// that reads through another client" into a failing test instead of a hang.
+const testDatabaseUrl =
+  env.TEST_DATABASE_URL || `file:${path.resolve(__dirname, 'prisma/test.db')}?connection_limit=1`;
 
 export default defineConfig({
   plugins: [react()],
@@ -16,9 +19,10 @@ export default defineConfig({
   test: {
     environment: 'node',
     env: {
-      DATABASE_URL: env.TEST_DATABASE_URL ?? env.DATABASE_URL ?? '',
-      TEST_DATABASE_URL: env.TEST_DATABASE_URL ?? '',
+      DATABASE_URL: testDatabaseUrl,
+      TEST_DATABASE_URL: testDatabaseUrl,
     },
+    globalSetup: ['tests/globalSetup.ts'],
     include: ['tests/**/*.test.ts', 'tests/**/*.test.tsx'],
     environmentMatchGlobs: [['tests/components/**', 'jsdom']],
     setupFiles: ['tests/setup.ts'],

@@ -2,13 +2,11 @@ import { vi } from 'vitest';
 import { PrismaClient } from '@prisma/client';
 
 /**
- * Integration tests run against a real Postgres (TDD 11). They are skipped
- * when no database is configured, so `npm test` still passes on a machine
- * with no database. `npm run db:up` starts a local cluster; see README.
+ * Integration tests run against a real database (TDD 11): a throwaway SQLite
+ * file that vitest's globalSetup recreates from the Prisma schema.
  *
- * These tests TRUNCATE every table. Set TEST_DATABASE_URL to keep them away
- * from the database you develop against -- it takes precedence over
- * DATABASE_URL, and `npm run db:test:up` creates one.
+ * These tests empty every table, which is why vitest.config.ts points
+ * DATABASE_URL at prisma/test.db and never at the database you develop against.
  */
 const url = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL;
 

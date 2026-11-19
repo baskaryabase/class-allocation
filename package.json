@@ -17,10 +17,16 @@
     "db:migrate": "prisma migrate dev",
     "seed": "tsx --env-file-if-exists=.env prisma/seed.ts",
     "bench": "tsx scripts/bench.ts",
-    "db:up": "tsx scripts/dev-db.ts up",
-    "db:down": "tsx scripts/dev-db.ts down",
     "hash": "tsx scripts/hash-password.ts",
-    "test:integration": "vitest run tests/integration"
+    "test:integration": "vitest run tests/integration",
+    "desktop:build": "prisma generate && next build",
+    "desktop": "npm run desktop:build && npm run desktop:prep && electron .",
+    "desktop:snapshot": "tsx scripts/snapshot-initial-db.ts",
+    "dist:mac": "npm run desktop:build && npm run desktop:prep && electron-builder --mac --arm64 --x64 --publish never",
+    "dist:win": "npm run desktop:build && npm run desktop:prep && electron-builder --win --x64 --publish never",
+    "dist": "npm run desktop:build && npm run desktop:prep && electron-builder --mac --win --publish never",
+    "desktop:prep": "node -e \"const fs=require('fs');fs.mkdirSync('build',{recursive:true});if(!fs.existsSync('build/initial.db'))fs.writeFileSync('build/initial.db','')\"",
+    "desktop:migration": "tsx scripts/new-migration.ts"
   },
   "prisma": {
     "seed": "tsx --env-file-if-exists=.env prisma/seed.ts"
@@ -51,7 +57,8 @@
     "@types/react-dom": "^19.0.2",
     "@vitejs/plugin-react": "^4.3.4",
     "@vitest/coverage-v8": "^2.1.9",
-    "embedded-postgres": "^18.4.0-beta.17",
+    "electron": "^45.4.1",
+    "electron-builder": "^26.18.0",
     "fast-check": "^3.23.2",
     "jsdom": "^25.0.1",
     "prisma": "^6.1.0",
@@ -59,5 +66,43 @@
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"
+  },
+  "main": "electron/main.cjs",
+  "build": {
+    "appId": "school.allocate.app",
+    "productName": "Allocate",
+    "artifactName": "Allocate-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/main.cjs",
+      "package.json",
+      "!node_modules"
+    ],
+    "extraResources": [
+      {
+        "from": "prisma/migrations-sql",
+        "to": "migrations"
+      },
+      {
+        "from": "build/initial.db",
+        "to": "initial.db"
+      }
+    ],
+    "afterPack": "electron/after-pack.cjs",
+    "mac": {
+      "category": "public.app-category.education",
+      "target": [
+        "dmg"
+      ],
+      "identity": null
+    },
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "signAndEditExecutable": false
+    }
   }
 }

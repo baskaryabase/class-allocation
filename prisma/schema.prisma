@@ -1,10 +1,15 @@
 // Teacher Allocation & Timetabling -- TDD 6.2
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  // The desktop app ships the engine for each platform it is built for.
+  binaryTargets = ["native", "darwin", "darwin-arm64", "windows"]
 }
 
+// SQLite: one file the desktop app keeps in the user's data folder. SQLite has
+// no array columns, so lists of integers are stored as JSON (`[1, 5]`) and read
+// back through lib/db/json.ts.
 datasource db {
-  provider = "postgresql"
+  provider = "sqlite"
   url      = env("DATABASE_URL")
 }
 
@@ -34,7 +39,7 @@ model GridConfig {
   /// H8 -- 1-based period indices that carry no teaching (break, lunch,
   /// assembly). Grid-wide: the solver never places in them and the validator
   /// rejects anything that lands there.
-  nonTeachingPeriods Int[]
+  nonTeachingPeriods Json     @default("[]") // number[]
   /// H9 -- most periods any one teacher may teach in a single day. Null means
   /// no limit. The school's printed timetable holds full-time staff to 6.
   maxPeriodsPerDay   Int?
@@ -44,25 +49,25 @@ model GridConfig {
 // ---------- Master data ----------
 
 model Subject {
-  id           String           @id @default(cuid())
-  name         String           @unique
-  code         String           @unique
-  colorHex     String           @default("#64748b")
-  core         Boolean          @default(false) // soft constraint S5
-  teachers     TeacherSubject[]
+  id            String                @id @default(cuid())
+  name          String                @unique
+  code          String                @unique
+  colorHex      String                @default("#64748b")
+  core          Boolean               @default(false) // soft constraint S5
+  teachers      TeacherSubject[]
   classTeachers TeacherClassSubject[]
-  requirements Requirement[]
-  assignments  Assignment[]
+  requirements  Requirement[]
+  assignments   Assignment[]
 }
 
 model Teacher {
-  id                String              @id @default(cuid())
+  id                String                @id @default(cuid())
   name              String
   // Initials as printed on the school timetable (e.g. "SG"); display only.
   shortName         String?
-  email             String              @unique
-  maxPeriodsPerWeek Int                 @default(30)
-  active            Boolean             @default(true)
+  email             String                @unique
+  maxPeriodsPerWeek Int                   @default(30)
+  active            Boolean               @default(true)
   subjects          TeacherSubject[]
   // H7. An allow-list, and an empty one means "any class group": the
   // restriction is the exception, so a teacher who takes anyone stores no
@@ -74,9 +79,9 @@ model Teacher {
   unavailability    Unavailability[]
   assignments       Assignment[]
   absences          Absence[]
-  substitutions     Substitution[]      @relation("SubstituteTeacher")
+  substitutions     Substitution[]        @relation("SubstituteTeacher")
   specialDays       SpecialDayTeacher[]
-  classTeacherOf    ClassGroup[]        @relation("ClassTeacher")
+  classTeacherOf    ClassGroup[]          @relation("ClassTeacher")
 
   @@index([active])
 }
@@ -103,21 +108,21 @@ model TeacherSubject {
 }
 
 model ClassGroup {
-  id             String                 @id @default(cuid())
-  name           String                 @unique // "Grade 7-A"
-  gradeLevel     Int
+  id              String                 @id @default(cuid())
+  name            String                 @unique // "Grade 7-A"
+  gradeLevel      Int
   /// Pastoral owner of the class. Informational: it does not constrain the
   /// solver. Not unique -- one teacher can be class teacher of several
   /// sections -- and set null if that teacher is deleted rather than blocking it.
-  classTeacherId String?
-  classTeacher   Teacher?               @relation("ClassTeacher", fields: [classTeacherId], references: [id], onDelete: SetNull)
-  strength       Int?
-  medium         String? // medium of instruction, e.g. "Tamil"
-  requirements   Requirement[]
-  assignments    Assignment[]
-  teachers       TeacherClassGroup[]
+  classTeacherId  String?
+  classTeacher    Teacher?               @relation("ClassTeacher", fields: [classTeacherId], references: [id], onDelete: SetNull)
+  strength        Int?
+  medium          String? // medium of instruction, e.g. "Tamil"
+  requirements    Requirement[]
+  assignments     Assignment[]
+  teachers        TeacherClassGroup[]
   subjectTeachers TeacherClassSubject[]
-  specialDays    SpecialDayClassGroup[]
+  specialDays     SpecialDayClassGroup[]
 
   @@index([gradeLevel])
   @@index([classTeacherId])
@@ -192,11 +197,11 @@ model TimetableVersion {
 /// groups come in, and only the listed teachers.
 model SpecialDay {
   id                 String   @id @default(cuid())
-  date               DateTime @unique @db.Date
+  date               DateTime @unique
   label              String?
   periodsPerDay      Int      @default(4)
   periodLabels       Json
-  nonTeachingPeriods Int[]
+  nonTeachingPeriods Json     @default("[]") // number[]
   createdAt          DateTime @default(now())
 
   classGroups SpecialDayClassGroup[]
@@ -254,9 +259,9 @@ model Assignment {
 model Absence {
   id            String         @id @default(cuid())
   teacherId     String
-  date          DateTime       @db.Date
+  date          DateTime
   allDay        Boolean        @default(true)
-  periods       Int[] // empty when allDay
+  periods       Json           @default("[]") // number[]; empty when allDay
   reason        String?
   teacher       Teacher        @relation(fields: [teacherId], references: [id], onDelete: Cascade)
   substitutions Substitution[]
@@ -270,7 +275,7 @@ model Substitution {
   absenceId           String
   assignmentId        String
   substituteTeacherId String
-  date                DateTime @db.Date
+  date                DateTime
 
   absence    Absence    @relation(fields: [absenceId], references: [id], onDelete: Cascade)
   assignment Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)

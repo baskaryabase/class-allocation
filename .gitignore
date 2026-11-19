@@ -7,5 +7,12 @@ playwright-report
 test-results
 *.tsbuildinfo
 next-env.d.ts
-.pgdata
 tsconfig.tsbuildinfo
+prisma/*.db
+prisma/*.db-journal
+dist-electron
+release
+build/initial.db
+prisma/e2e.db*
+# Legacy: the old embedded Postgres cluster, kept until you are sure nothing is needed from it
+.pgdata

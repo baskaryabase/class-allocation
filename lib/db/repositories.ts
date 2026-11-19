@@ -1,3 +1,4 @@
+import { toIntArray } from './json';
 import { prisma } from './client';
 import { buildContext } from '@/lib/domain/context';
 import { specialDayContext } from '@/lib/domain/specialDay';
@@ -49,7 +50,7 @@ export async function loadDomainContext(): Promise<DomainContext> {
     grid: {
       teachingDays: config.teachingDays,
       periodsPerDay: config.periodsPerDay,
-      nonTeachingPeriods: config.nonTeachingPeriods,
+      nonTeachingPeriods: toIntArray(config.nonTeachingPeriods),
       maxPeriodsPerDay: config.maxPeriodsPerDay,
     },
     teachers: teachers.map(toTeacherView),
@@ -175,7 +176,7 @@ export const toSpecialDayView = (d: {
   label: string | null;
   periodsPerDay: number;
   periodLabels: unknown;
-  nonTeachingPeriods: number[];
+  nonTeachingPeriods: unknown;
   classGroups: Array<{ classGroupId: string }>;
   teachers: Array<{ teacherId: string }>;
 }): SpecialDayView => ({
@@ -186,7 +187,7 @@ export const toSpecialDayView = (d: {
   periodLabels: Array.isArray(d.periodLabels)
     ? (d.periodLabels as string[])
     : Array.from({ length: d.periodsPerDay }, (_, i) => `P${i + 1}`),
-  nonTeachingPeriods: [...d.nonTeachingPeriods].sort((a, b) => a - b),
+  nonTeachingPeriods: toIntArray(d.nonTeachingPeriods).sort((a, b) => a - b),
   classGroupIds: d.classGroups.map((c) => c.classGroupId).sort(),
   teacherIds: d.teachers.map((t) => t.teacherId).sort(),
 });
@@ -225,13 +226,13 @@ export const toAbsenceView = (a: {
   teacherId: string;
   date: Date;
   allDay: boolean;
-  periods: number[];
+  periods: unknown;
 }): AbsenceView => ({
   id: a.id,
   teacherId: a.teacherId,
   date: isoDate(a.date),
   allDay: a.allDay,
-  periods: a.periods,
+  periods: toIntArray(a.periods),
 });
 
 export const toSubstitutionView = (s: {
